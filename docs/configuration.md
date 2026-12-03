@@ -153,7 +153,13 @@ See [Pipeline: Deep security scan](pipeline.md#deep-security-scan) for what it d
 
 ## models
 
-The model and effort for each agent role and review lens, with stronger overrides when triage rates the risk HIGH.
+The model and effort for each agent role and review lens, with overrides by the risk triage rated.
+
+- `high_risk`: used when triage rates the risk HIGH (recommended: opus at high effort for the builder and the code lens).
+- `low_risk`: used when triage rates the risk LOW (recommended: sonnet at medium effort for the builder).
+- Triage itself runs before there is a rating, so neither applies to it.
+- Triage and the spec critic are recommended sonnet at medium effort: they read and judge text, which sonnet does well for much less.
+- Most specific wins: `high_risk` or `low_risk` > `reviews` (per lens) > `roles` > `default`.
 
 - Left out, every agent uses the recommended model.
   The recommendations are `DEFAULT_MODELS` in `packages/shared/src/config.ts`, shown commented out in a new config.

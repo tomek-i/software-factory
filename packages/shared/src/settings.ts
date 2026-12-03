@@ -167,6 +167,7 @@ export const SETTINGS: readonly Setting[] = [
   { path: "models.roles", section: "models", label: "Per agent", help: "A model and effort for an agent role.", kind: { type: "models", keys: AGENT_ROLES } },
   { path: "models.reviews", section: "models", label: "Per review lens", help: "A lens without an entry uses the reviewer's.", kind: { type: "models", keys: REVIEW_LENSES } },
   { path: "models.high_risk", section: "models", label: "High risk", help: "Used on top of the rest when triage rates the risk HIGH.", kind: { type: "models", keys: [...AGENT_ROLES, ...REVIEW_LENSES] } },
+  { path: "models.low_risk", section: "models", label: "Low risk", help: "Used on top of the rest when triage rates the risk LOW.", kind: { type: "models", keys: [...AGENT_ROLES, ...REVIEW_LENSES] } },
 
   { path: "concurrency.max_runs", section: "concurrency", label: "Runs at once", help: "How many runs factory run drives at once, and the worker per project.", kind: { type: "integer", min: 1 } },
 

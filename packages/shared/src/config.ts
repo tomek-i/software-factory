@@ -95,10 +95,11 @@ export const DEFAULT_MODELS = {
   default: "opus",
   effort: "high",
   roles: {
-    triage: { model: "opus" },
+    // Triage and the critic read and judge text; sonnet does that well for a fraction of opus.
+    triage: { model: "sonnet", effort: "medium" },
     issue_writer: { model: "opus" },
     refine: { model: "sonnet", effort: "medium" },
-    critic: { model: "opus" },
+    critic: { model: "sonnet", effort: "medium" },
     // Most of the tokens go here; high effort only when triage rated the risk HIGH.
     builder: { model: "opus", effort: "medium" },
     // Lenses without their own entry.
@@ -122,12 +123,17 @@ export const DEFAULT_MODELS = {
     builder: { model: "opus", effort: "high" },
     code: { model: "opus", effort: "high" },
   },
+  // Most runs are rated LOW: a small, well-scoped change sonnet builds as well as opus.
+  low_risk: {
+    builder: { model: "sonnet", effort: "medium" },
+  },
 } as const satisfies {
   default: string;
   effort: Effort;
   roles: Partial<Record<AgentRole, ModelSpec>>;
   reviews: Partial<Record<ReviewLens, ModelSpec>>;
   high_risk: Partial<Record<AgentRole | ReviewLens, ModelSpec>>;
+  low_risk: Partial<Record<AgentRole | ReviewLens, ModelSpec>>;
 };
 
 export const factoryConfigSchema = z.object({
@@ -241,6 +247,7 @@ export const factoryConfigSchema = z.object({
       reviews: z.partialRecord(z.enum(REVIEW_LENSES), modelSpec).default({}),
       // Applied on top of everything else when triage rated the issue RISK: HIGH.
       high_risk: z.partialRecord(z.enum([...AGENT_ROLES, ...REVIEW_LENSES]), modelSpec).default({}),
+      low_risk: z.partialRecord(z.enum([...AGENT_ROLES, ...REVIEW_LENSES]), modelSpec).default({}),
     })
     .prefault({}),
   concurrency: z
@@ -317,17 +324,19 @@ export function resolveModel(
   config: Pick<FactoryConfig, "models">,
   target: { role: AgentRole; lens?: ReviewLens; risk?: "LOW" | "MEDIUM" | "HIGH" },
 ): { model: string; effort: Effort } {
-  const highRisk = target.risk === "HIGH";
   type Layer = {
     default?: string;
     effort?: Effort;
     roles: Partial<Record<AgentRole, ModelSpec>>;
     reviews: Partial<Record<ReviewLens, ModelSpec>>;
     high_risk: Partial<Record<AgentRole | ReviewLens, ModelSpec>>;
+    low_risk: Partial<Record<AgentRole | ReviewLens, ModelSpec>>;
   };
+  // The risk triage rated picks one group; with no rating yet (triage itself), neither applies.
+  const group = (models: Layer) => (target.risk === "HIGH" ? models.high_risk : target.risk === "LOW" ? models.low_risk : undefined);
   const chain = (models: Layer): (ModelSpec | undefined)[] => [
-    highRisk && target.lens ? models.high_risk[target.lens] : undefined,
-    highRisk ? models.high_risk[target.role] : undefined,
+    target.lens ? group(models)?.[target.lens] : undefined,
+    group(models)?.[target.role],
     target.lens ? models.reviews[target.lens] : undefined,
     models.roles[target.role],
     { model: models.default, effort: models.effort },

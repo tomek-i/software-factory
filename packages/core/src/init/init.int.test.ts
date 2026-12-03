@@ -126,7 +126,7 @@ describe("renderConfig", () => {
     // Every agent, for every lens and risk, gets the same model and effort either way.
     const everyAgent = (config: ReturnType<typeof parseConfig>) =>
       AGENT_ROLES.flatMap((role) =>
-        [undefined, ...REVIEW_LENSES].flatMap((lens) => (["LOW", "HIGH"] as const).map((risk) => resolveModel(config, { role, lens, risk }))),
+        [undefined, ...REVIEW_LENSES].flatMap((lens) => ([undefined, "LOW", "MEDIUM", "HIGH"] as const).map((risk) => resolveModel(config, { role, lens, risk }))),
       );
     const defaults = everyAgent(parseConfig("version: 1\n"));
     expect(everyAgent(parseConfig(`version: 1\n${uncommented}\n`))).toEqual(defaults);
@@ -159,7 +159,8 @@ describe("initRepo", () => {
     // The starter config leaves the models to the recommended defaults, so they improve with updates.
     const config = loadConfig(dir);
     expect(readFileSync(join(dir, ".factory", "config.yaml"), "utf8")).not.toMatch(/^models:/m);
-    expect(resolveModel(config, { role: "triage" })).toEqual({ model: "opus", effort: "high" });
+    expect(resolveModel(config, { role: "triage" })).toEqual({ model: "sonnet", effort: "medium" });
+    expect(resolveModel(config, { role: "builder", risk: "LOW" })).toEqual({ model: "sonnet", effort: "medium" });
     expect(resolveModel(config, { role: "reviewer", lens: "docs" })).toEqual({ model: "haiku", effort: "low" });
     expect(resolveModel(config, { role: "reviewer", lens: "code", risk: "HIGH" })).toEqual({ model: "opus", effort: "high" });
     expect(existsSync(join(dir, ".factory", "lessons.md"))).toBe(true);
