@@ -224,11 +224,10 @@ export class Scheduler {
     this.stopping = "now";
     let interrupted = 0;
     for (const flight of this.inFlight.values()) {
-      // driveIssue hands out `stop` before it awaits anything, so every run that holds a lease has
-      // one; a flight without it returned before taking the lease.
-      if (!flight.stop) continue;
-      flight.stop();
+      // In-process, driveIssue hands out `stop` before it awaits anything. A run driven in a child
+      // process reports it only once the child has started, so it is stopped then (see launch).
       interrupted++;
+      flight.stop?.();
     }
     // Counted apart from the runs: "interrupted N runs" means runs that can be continued.
     this.abortAudits();
@@ -569,6 +568,8 @@ export class Scheduler {
           flight.runId = notice.run.id;
           flight.stop = notice.stop;
           this.emit({ type: "started", project: name, issue, run: notice.run, recovered });
+          // Interrupted before its drive got going (a child process still starting up).
+          if (this.stopping === "now") notice.stop();
         } else if (notice.type === "no_checks") {
           this.emit({ type: "notice", project: name, issue, message: "no checks are configured on the default branch; the quality gate only scans for secrets" });
         }

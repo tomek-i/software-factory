@@ -49,6 +49,7 @@ export * from "./service/audit.js";
 export * from "./security/audit.js";
 export * from "./security/scan.js";
 export * from "./registry.js";
+export * from "./scheduler/child-drive.js";
 export * from "./scheduler/scheduler.js";
 export * from "./scheduler/start-limit.js";
 export * from "./scheduler/stop.js";

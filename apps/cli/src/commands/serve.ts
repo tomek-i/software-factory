@@ -21,6 +21,8 @@ export async function runServe(options: ServeOptions, deps: ServeDeps & { style?
   const openProject = deps.openProject ?? openRegisteredProject;
   try {
     return await startServe(options, {
+      // The file this CLI was started with: the bundle's main.js, or src/main.ts under tsx in a checkout.
+      driveChild: { entry: process.argv[1]! },
       ...deps,
       print,
       // Checked on every open, not only at start: a project can be registered while it runs.

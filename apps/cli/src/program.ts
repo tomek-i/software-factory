@@ -8,6 +8,7 @@ import { runConfigReset } from "./commands/config.js";
 import { runInit } from "./commands/init.js";
 import { runIssues, runQueue, runSync } from "./commands/issues.js";
 import { runCostReport } from "./commands/cost.js";
+import { runDriveChild } from "./commands/drive.js";
 import { runLessons, runLessonsApprove, runLessonsReject } from "./commands/lessons.js";
 import { runLogin } from "./commands/login.js";
 import { runNew, type NewOptions } from "./commands/new.js";
@@ -393,6 +394,17 @@ export function buildProgram(): Command {
     .action((options: { check?: boolean; listLeases?: boolean }) => {
       if (options.listLeases) return console.log(runListLeases());
       console.log(runUpgrade(options, { installed: program.version()!, style: styleFor(process.stdout) }));
+    });
+
+  // Internal: `factory serve` drives each run in a child process running this (see childDrive).
+  program
+    .command("drive-run", { hidden: true })
+    .requiredOption("--repo <path>")
+    .requiredOption("--issue <number>")
+    .requiredOption("--owner <owner>")
+    .option("--run <id>")
+    .action(async (options: { repo: string; issue: string; owner: string; run?: string }) => {
+      await runDriveChild(options);
     });
 
   return program;

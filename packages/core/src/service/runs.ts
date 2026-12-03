@@ -174,18 +174,23 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
   // Running an issue that was waiting for its author means "they answered": triage it again.
   if (run.state === "needs_info" && options.retriage !== false) run = driver.retriage(run.id);
 
-  // Only rows still running are ours: this process holds the run's lease.
-  const stop = () => {
-    for (const agent of store.listAgentRuns(run.id)) {
-      if (agent.status !== "running") continue;
-      if (agent.pid) killTree(agent.pid);
-      store.finishAgentRun(agent.id, { status: "cancelled" });
-    }
-    store.releaseLease(run.id, owner);
-  };
+  const stop = () => releaseRun(store, run.id, owner);
   deps.onNotice?.({ type: "started", run, issue, stop });
   const outcome = await driver.drive(run.id);
   return { outcome, run: store.getRun(run.id)! };
+}
+
+/**
+ * Kill a run's running agents, mark them cancelled and give its lease back, so the run can be
+ * continued right away. Only for the lease's holder: rows still running are its agents.
+ */
+export function releaseRun(store: Store, runId: string, owner: string): void {
+  for (const agent of store.listAgentRuns(runId)) {
+    if (agent.status !== "running") continue;
+    if (agent.pid) killTree(agent.pid);
+    store.finishAgentRun(agent.id, { status: "cancelled" });
+  }
+  store.releaseLease(runId, owner);
 }
 
 /**

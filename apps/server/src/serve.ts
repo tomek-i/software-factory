@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   asWorker,
+  childDrive,
   DEFAULT_MAX_RUNS,
   listRegistered,
   openRegisteredProject,
@@ -19,6 +20,7 @@ import {
   type ProjectContext,
   type RegistryEntry,
   type SchedulerEvent,
+  type ChildDriveOptions,
   type SchedulerOptions,
 } from "@factory/core";
 import { EventHub } from "./hub.js";
@@ -56,6 +58,11 @@ export interface ServeDeps {
   webRoot?: string;
   /** Called once listening, with the link to open. */
   onListening?: (url: string) => void;
+  /**
+   * Drive each run in a child process running this CLI entry (`drive-run`), so the server's event
+   * loop stays free for the web app. Without it, runs are driven in this process.
+   */
+  driveChild?: ChildDriveOptions;
   /** For tests: the scheduler's other dependencies. */
   scheduler?: Partial<SchedulerOptions>;
 }
@@ -128,6 +135,7 @@ async function serve(options: ServeOptions, deps: ServeDeps): Promise<{ message:
     run: deps.run,
     env: deps.env,
     github: deps.github,
+    ...(deps.driveChild ? { drive: childDrive(deps.driveChild) } : {}),
     onEvent: (event) => {
       hub.publish(event);
       deps.onEvent?.(event);

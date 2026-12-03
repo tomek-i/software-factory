@@ -598,6 +598,28 @@ describe("Scheduler: stopping", () => {
     expect(t.s.status().stopping).toBeUndefined();
   });
 
+  it("stops a run whose drive says it started only after stop --now, as a child process does", () => {
+    const shop = project("shop");
+    shop.queue(1);
+    const stop = vi.fn();
+    let start: () => void = () => {};
+    const drive: DriveFn = (ctx, number, _options, deps) =>
+      new Promise(() => {
+        start = () => {
+          const run = ctx.store.createRun({ project_id: ctx.project.id, title: "t", issue_number: number });
+          deps.onNotice?.({ type: "started", run, issue: ctx.store.getIssue(ctx.project.id, number)!, stop });
+        };
+      });
+    const t = scheduler([shop], { drive });
+    t.s.tick();
+
+    expect(t.s.stopNow()).toBe(1);
+    expect(stop).not.toHaveBeenCalled();
+    start();
+
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it("interrupts its runs when the signal aborts", async () => {
     const shop = project("shop");
     shop.queue(1);
