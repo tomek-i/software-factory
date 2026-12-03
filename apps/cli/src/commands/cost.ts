@@ -5,16 +5,25 @@ import { columns, tokens } from "./show.js";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** `--since` as an ISO time: a date (`2026-11-01`) or a full time. */
+const localDate = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/** `--since` as an ISO time: the start of that day (`2026-11-01`) where the user is. */
 export function parseSince(value: string): string {
-  const time = Date.parse(value);
-  if (!/^\d{4}-\d{2}-\d{2}/.test(value) || Number.isNaN(time)) throw new CliError(`"${value}" is not a date; use e.g. 2026-11-01.`);
-  return new Date(time).toISOString();
+  const [, y, m, d] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ?? [];
+  const day = new Date(Number(y), Number(m) - 1, Number(d));
+  // Date rolls an impossible day over (2026-02-30 is March 2), so it must come back as given.
+  if (!y || day.getFullYear() !== Number(y) || day.getMonth() !== Number(m) - 1 || day.getDate() !== Number(d)) {
+    throw new CliError(`"${value}" is not a date; use e.g. 2026-11-01.`);
+  }
+  return day.toISOString();
 }
 
 export function formatCost(report: CostReport, style: Style): string {
-  const scope = report.since ? `runs since ${report.since.slice(0, 10)}` : "all runs";
-  if (!report.runs) return `No ${scope === "all runs" ? "runs" : scope} yet.`;
+  const scope = report.since ? `runs since ${localDate(report.since)}` : "all runs";
+  if (!report.runs) return `No ${report.since ? scope : "runs"} yet.`;
   const lines = [
     style.title(`Cost of ${scope}`),
     `  runs:   ${report.runs}`,

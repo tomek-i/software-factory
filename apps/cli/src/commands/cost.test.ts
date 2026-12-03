@@ -45,17 +45,16 @@ describe("formatCost", () => {
   it("names the period when there were no runs in it", () => {
     const none = { ...report, runs: 0, roles: [] };
     expect(formatCost(none, plain)).toBe("No runs yet.");
-    expect(formatCost({ ...none, since: "2026-11-01T00:00:00.000Z" }, plain)).toBe("No runs since 2026-11-01 yet.");
+    expect(formatCost({ ...none, since: parseSince("2026-11-01") }, plain)).toBe("No runs since 2026-11-01 yet.");
   });
 });
 
 describe("parseSince", () => {
-  it("takes a date or a full time", () => {
-    expect(parseSince("2026-11-01")).toBe("2026-11-01T00:00:00.000Z");
-    expect(parseSince("2026-11-01T12:30:00Z")).toBe("2026-11-01T12:30:00.000Z");
+  it("takes the start of the day where the user is", () => {
+    expect(parseSince("2026-11-01")).toBe(new Date(2026, 10, 1).toISOString());
   });
 
-  it("refuses anything that is not a date", () => {
-    for (const value of ["yesterday", "11/01/2026", "2026-13-45"]) expect(() => parseSince(value)).toThrow(CliError);
+  it("refuses anything that is not a real date", () => {
+    for (const value of ["yesterday", "11/01/2026", "2026-13-45", "2026-02-30", "2026-11-01T12:30:00Z"]) expect(() => parseSince(value)).toThrow(CliError);
   });
 });

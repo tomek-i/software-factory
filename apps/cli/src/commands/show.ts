@@ -83,7 +83,8 @@ function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFee
 export function tokens(n: number | null | undefined): string {
   if (n == null) return "-";
   if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`;
+  // Below 999,950 so a count that rounds to 1000.0k shows as 1.0M.
+  if (n < 999_950) return `${(n / 1000).toFixed(1)}k`;
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
@@ -99,7 +100,7 @@ function agentTable(agents: AgentUsage[], style: Style): string[] {
   const total = agents.reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
   const rows = agents.map((a) => [
     a.role,
-    [a.model ?? "-", a.effort].filter(Boolean).join("/"),
+    a.model ? [a.model, a.effort].filter(Boolean).join("/") : "-",
     a.status,
     a.turns == null ? "-" : String(a.turns),
     tokens(a.cacheReadTokens),

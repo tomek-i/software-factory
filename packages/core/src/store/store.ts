@@ -92,7 +92,7 @@ export interface AgentRun {
   output_tokens: number | null;
   cache_read_tokens: number | null;
   cache_write_tokens: number | null;
-  /** Model calls in the session (the result's num_turns). */
+  /** Turns as Claude Code counts them (the result's num_turns). */
   turns: number | null;
   /** The most the agent had in context on one model call, and on its last. */
   context_peak_tokens: number | null;

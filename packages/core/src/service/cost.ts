@@ -5,7 +5,7 @@ export interface RoleCost {
   /** As recorded: a reviewer's role names its lens. */
   role: string;
   agentRuns: number;
-  /** Model calls; agent runs from before turns were recorded count none. */
+  /** Turns as Claude Code counts them (its num_turns); agent runs from before they were recorded count none. */
   turns: number;
   costUsd: number;
   cacheReadTokens: number;
@@ -19,13 +19,17 @@ export interface CostReport {
   since?: string;
   runs: number;
   totalUsd: number;
-  /** Of the runs' totals, so one expensive run does not hide what a typical run costs. */
+  /**
+   * Of the totals of the runs that ran an agent, so one expensive run does not hide what a typical
+   * run costs, and runs cancelled before any agent ran do not pull it towards nothing.
+   */
   medianRunUsd: number;
   /** Most expensive first. */
   roles: RoleCost[];
   /**
-   * The builder's first turn in each run against every later one: fix rounds, re-syncs, and turns
-   * that continue a build stopped by the usage limit.
+   * The builder's first build in each run against its later rounds (fix rounds, re-syncs). The first
+   * build is every builder turn up to its first finished one, so a build stopped by the usage limit
+   * and continued still counts as one first build. `first.count` is runs, `followUps.count` turns.
    */
   builder: { first: { count: number; costUsd: number }; followUps: { count: number; costUsd: number } };
 }
@@ -38,15 +42,17 @@ export function costReport(store: Store, project: Project, options: { since?: st
   const totals: number[] = [];
   for (const run of runs) {
     const agents = store.listAgentRuns(run.id);
-    totals.push(agents.reduce((sum, a) => sum + (a.cost_usd ?? 0), 0));
-    let builderSeen = false;
+    if (agents.length) totals.push(agents.reduce((sum, a) => sum + (a.cost_usd ?? 0), 0));
+    let built = false;
+    if (agents.some((a) => a.role === "builder")) builder.first.count++;
     for (const agent of agents) {
       add(roles, agent);
       if (agent.role !== "builder") continue;
-      const bucket = builderSeen ? builder.followUps : builder.first;
-      bucket.count++;
-      bucket.costUsd += agent.cost_usd ?? 0;
-      builderSeen = true;
+      if (built) {
+        builder.followUps.count++;
+        builder.followUps.costUsd += agent.cost_usd ?? 0;
+      } else builder.first.costUsd += agent.cost_usd ?? 0;
+      if (agent.status === "ok") built = true;
     }
   }
   return {

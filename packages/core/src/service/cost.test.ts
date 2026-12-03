@@ -37,14 +37,31 @@ describe("costReport", () => {
       { role: "triage", agentRuns: 2, turns: 6, costUsd: 0.75, cacheReadTokens: 1500, cacheWriteTokens: 200, outputTokens: 50 },
     ]);
     expect(report.builder).toEqual({ first: { count: 2, costUsd: 2.5 }, followUps: { count: 2, costUsd: 7 } });
+    expect(report.medianRunUsd).toBe(5.125);
   });
 
-  it("takes the median of the runs' totals, counting runs whose agents recorded no cost", () => {
+  it("takes the median of the totals of the runs that ran an agent", () => {
     const { store, project, agent, run } = setup();
     for (const cost of [1, 9, 2]) agent(run("2026-11-01T00:00:00.000Z"), "builder", { cost_usd: cost });
-    expect(costReport(store, project).medianRunUsd).toBe(2);
+    // Cancelled before any agent ran: counted as a run, but not in what a typical run costs.
     run("2026-11-01T00:00:00.000Z");
+    expect(costReport(store, project)).toMatchObject({ runs: 4, medianRunUsd: 2 });
+    agent(run("2026-11-01T00:00:00.000Z"), "triage", { cost_usd: 0.5 });
     expect(costReport(store, project).medianRunUsd).toBe(1.5);
+  });
+
+  it("counts a first build stopped by the usage limit and continued as one first build", () => {
+    const { store, project, run } = setup();
+    const id = run("2026-11-01T00:00:00.000Z");
+    const builder = (status: "ok" | "rate_limited", cost: number) => {
+      const a = store.startAgentRun({ run_id: id, role: "builder", model: "opus", session_id: null, log_dir: "/logs" });
+      store.finishAgentRun(a.id, { status, cost_usd: cost });
+    };
+    builder("rate_limited", 0.75);
+    builder("ok", 1);
+    builder("ok", 2);
+
+    expect(costReport(store, project).builder).toEqual({ first: { count: 1, costUsd: 1.75 }, followUps: { count: 1, costUsd: 2 } });
   });
 
   it("covers only runs started since the given time", () => {
