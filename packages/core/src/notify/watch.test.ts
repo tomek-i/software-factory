@@ -32,7 +32,7 @@ function setup(notify: object = { targets: [{ type: "webhook", url: "https://hoo
 
 describe("runNotification", () => {
   it("says what the run waits for, what it cost so far, and links to it in the web app", () => {
-    const { store, project, run, config } = setup({ base_url: "https://laptop.example:4180/", targets: [] });
+    const { store, project, run, config } = setup({ base_url: "https://laptop.example:4180//", targets: [] });
     store.writeState(run.id, "needs_human", { waiting_gate: "review" });
 
     const n = runNotification(store, project, config, store.getRun(run.id)!, "waiting", "gate is set to human");

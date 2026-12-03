@@ -18,7 +18,7 @@ export function runNotification(store: Store, project: Project, config: FactoryC
   else if (event === "failed") lines.push(short(reason));
   else if (run.pr_number !== null) lines.push(`PR #${run.pr_number}`);
   lines.push(`Cost so far: $${runCost(store, run.id).toFixed(2)}`);
-  const link = config.notify.base_url ? `${config.notify.base_url.replace(/\/+$/, "")}/runs/${encodeURIComponent(project.id)}/${encodeURIComponent(run.id)}` : undefined;
+  const link = config.notify.base_url ? `${withoutTrailingSlashes(config.notify.base_url)}/runs/${encodeURIComponent(project.id)}/${encodeURIComponent(run.id)}` : undefined;
   return publishable({ event, title: `${project.name} ${ref} ${heading}`, body: lines.join("\n"), ...(link ? { link } : {}) }, [project.repo_path, run.worktree_path]);
 }
 
@@ -54,6 +54,12 @@ function waitingLines(store: Store, project: Project, run: Run, reason: string):
 }
 
 const FAILURES = { checks: "Failed checks", quality_gate: "Failed in the quality gate", findings: "Confirmed findings", feedback: "Open feedback" } as const;
+
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
 
 function short(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
