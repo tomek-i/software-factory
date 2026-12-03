@@ -83,6 +83,9 @@ describe("securityScanModel", () => {
     const own = factoryConfigSchema.parse({ version: 1, models: { reviews: { "security-scan": "sonnet" }, high_risk: { "security-scan": "fable" } } });
     expect(securityScanModel(own, "MEDIUM")).toBe("sonnet");
     expect(securityScanModel(own, "HIGH")).toBe("fable");
+    const low = factoryConfigSchema.parse({ version: 1, models: { low_risk: { "security-scan": "sonnet" } } });
+    expect(securityScanModel(low, "LOW")).toBe("sonnet");
+    expect(securityScanModel(low, "MEDIUM")).toBe("opus");
   });
 
   it("keeps the deep scan out of the lenses you pick in reviews", () => {
@@ -135,10 +138,24 @@ describe("resolveModel", () => {
     expect(resolveModel(config, { role: "builder", risk: "HIGH" })).toEqual({ model: "opus", effort: "xhigh" });
   });
 
+  it("applies low_risk only when triage said LOW, and a project's own choices still win", () => {
+    const low = factoryConfigSchema.parse({ version: 1, models: { low_risk: { reviewer: "haiku", code: { effort: "low" } } } });
+    expect(resolveModel(low, { role: "reviewer", lens: "code", risk: "LOW" })).toEqual({ model: "haiku", effort: "low" });
+    expect(resolveModel(low, { role: "reviewer", lens: "code", risk: "MEDIUM" })).toEqual({ model: "sonnet", effort: "medium" });
+    expect(resolveModel(low, { role: "reviewer", lens: "code", risk: "HIGH" })).toEqual({ model: "opus", effort: "high" });
+    // The project chose the builder's model: the recommended low_risk builder does not replace it.
+    const builder = factoryConfigSchema.parse({ version: 1, models: { roles: { builder: { model: "opus", effort: "high" } } } });
+    expect(resolveModel(builder, { role: "builder", risk: "LOW" })).toEqual({ model: "opus", effort: "high" });
+  });
+
   it("uses the recommended models when the config sets none", () => {
     const defaults = factoryConfigSchema.parse({ version: 1 });
-    expect(resolveModel(defaults, { role: "triage" })).toEqual({ model: "opus", effort: "high" });
+    expect(resolveModel(defaults, { role: "triage" })).toEqual({ model: "sonnet", effort: "medium" });
+    expect(resolveModel(defaults, { role: "critic" })).toEqual({ model: "sonnet", effort: "medium" });
+    expect(resolveModel(defaults, { role: "issue_writer" })).toEqual({ model: "opus", effort: "high" });
     expect(resolveModel(defaults, { role: "builder" })).toEqual({ model: "opus", effort: "medium" });
+    expect(resolveModel(defaults, { role: "builder", risk: "MEDIUM" })).toEqual({ model: "opus", effort: "medium" });
+    expect(resolveModel(defaults, { role: "builder", risk: "LOW" })).toEqual({ model: "sonnet", effort: "medium" });
     expect(resolveModel(defaults, { role: "builder", risk: "HIGH" })).toEqual({ model: "opus", effort: "high" });
     expect(resolveModel(defaults, { role: "reviewer", lens: "docs" })).toEqual({ model: "haiku", effort: "low" });
     expect(resolveModel(defaults, { role: "capture" })).toEqual({ model: "haiku", effort: "low" });
@@ -148,7 +165,7 @@ describe("resolveModel", () => {
     const custom = factoryConfigSchema.parse({ version: 1, models: { roles: { builder: "sonnet" }, reviews: { docs: "sonnet" } } });
     expect(resolveModel(custom, { role: "builder" })).toEqual({ model: "sonnet", effort: "medium" });
     expect(resolveModel(custom, { role: "reviewer", lens: "docs" })).toEqual({ model: "sonnet", effort: "low" });
-    expect(resolveModel(custom, { role: "triage" })).toEqual({ model: "opus", effort: "high" });
+    expect(resolveModel(custom, { role: "triage" })).toEqual({ model: "sonnet", effort: "medium" });
     expect(resolveModel(custom, { role: "reviewer", lens: "ui" })).toEqual({ model: "haiku", effort: "low" });
   });
 

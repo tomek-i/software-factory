@@ -18,6 +18,7 @@ function renderModelDefaults(): string {
     ...group("roles", DEFAULT_MODELS.roles),
     ...group("reviews", DEFAULT_MODELS.reviews),
     ...group("high_risk", DEFAULT_MODELS.high_risk),
+    ...group("low_risk", DEFAULT_MODELS.low_risk),
   ].join("\n");
 }
 
@@ -114,7 +115,8 @@ security:
 # and effort reach every agent you do not name); the recommendations only fill in the rest.
 # An entry is a model alias ("sonnet") or { model, effort }; either half falls back to the less
 # specific level. Effort: low | medium | high | xhigh | max.
-# Most specific wins: high_risk (when triage rated RISK: HIGH) > reviews (per lens) > roles > default.
+# Most specific wins: high_risk or low_risk (when triage rated RISK: HIGH or LOW) > reviews (per
+# lens) > roles > default.
 # \`factory config reset models\` removes the section again.
 ${renderModelDefaults()}
 

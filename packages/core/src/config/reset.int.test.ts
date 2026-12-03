@@ -53,7 +53,8 @@ describe("resetConfigText", () => {
     expect(one.removed).toEqual(["models.roles.triage"]);
     expect(one.text).not.toContain("fable");
     expect(one.text).toContain('    builder: { model: "opus", effort: "high" }');
-    expect(resolveModel(parseConfig(one.text), { role: "triage" })).toEqual(resolveModel(defaults, { role: "triage" }));
+    // Unnamed now: the project's own default model reaches it, with the recommended effort for triage.
+    expect(resolveModel(parseConfig(one.text), { role: "triage" })).toEqual({ model: "opus", effort: resolveModel(defaults, { role: "triage" }).effort });
 
     const group = resetConfigText(CONFIG, { paths: ["models.reviews.docs"] });
     expect(group.text).not.toContain("reviews:");
