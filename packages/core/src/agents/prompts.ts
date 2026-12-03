@@ -178,7 +178,8 @@ export function permissionProfile(
   return {
     permissions: {
       // Bash only: the deny rules below are written for it, so PowerShell stays denied.
-      allow: ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+      // TodoWrite only keeps a list in the session: it lets a long build track its own steps.
+      allow: ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "TodoWrite"],
       deny: [
         ...web,
         "Edit(.factory/**)",

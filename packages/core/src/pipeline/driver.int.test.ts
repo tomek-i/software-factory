@@ -48,7 +48,7 @@ describe("PipelineDriver", () => {
     // Each agent is offered only the tools its profile allows, and no skills.
     const toolsOf = (argv: string[]) => argv[argv.indexOf("--tools") + 1];
     expect(toolsOf(calls[0]!.argv)).toBe("Read,Grep,Glob,Edit,Write");
-    expect(toolsOf(calls[1]!.argv)).toBe("Read,Grep,Glob,Edit,Write,Bash");
+    expect(toolsOf(calls[1]!.argv)).toBe("Read,Grep,Glob,Edit,Write,Bash,TodoWrite");
     for (const reviewer of reviewers) expect(toolsOf(reviewer.argv)).toBe("Read,Grep,Glob,Edit,Write");
     for (const call of calls) expect(call.argv).toContain("--disable-slash-commands");
     expect(calls[0]!.cwd.replace(/\\/g, "/")).toBe(root.replace(/\\/g, "/"));

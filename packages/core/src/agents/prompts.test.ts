@@ -220,7 +220,7 @@ describe("toolsFor", () => {
   it("gives the roles without a shell file tools only, and the builder a shell too", () => {
     for (const role of roles) {
       const tools = toolsFor(profile(role));
-      if (role === "builder") expect(tools.sort()).toEqual(["Bash", "Edit", "Glob", "Grep", "Read", "Write"]);
+      if (role === "builder") expect(tools.sort()).toEqual(["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "Write"]);
       else expect(tools.sort()).toEqual(["Edit", "Glob", "Grep", "Read", "Write"]);
     }
   });
