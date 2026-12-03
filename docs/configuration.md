@@ -115,6 +115,15 @@ A loop sends a run back to an earlier stage. Each has a cap; at the cap the run 
 | `max_review_rounds` | 3 | confirmed review findings sending the build back |
 | `max_resyncs` | 3 | the merge stage sending the build back: conflicts, failed re-checks, open feedback with `fix` |
 
+## builder
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `resume_follow_ups` | `false` | when a run comes back to the builder, resume its earlier session rather than start a fresh one |
+
+- Off, each round starts a fresh session with a summary of the earlier work and why the run is back.
+- A resumed session re-reads everything before it on every turn, so a fix round costs more than the first build.
+
 ## reviews
 
 - `always` (default `code`, `security`, `docs`): the review lenses that look at every change.

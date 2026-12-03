@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isTrustedIssue, pullRequestTitleProblem } from "@factory/shared";
 import { permissionProfile, renderTask, rolePrompt, writeRoleFiles } from "../../agents/prompts.js";
@@ -7,6 +7,7 @@ import { scanSecrets } from "../../gate/gate.js";
 import { branchName, createWorktree, gitEvidence, snapshot, type GitEvidence, type Worktree } from "../../git/worktrees.js";
 import type { Issue, Run } from "../../store/store.js";
 import { feedbackFile } from "../feedback.js";
+import { changeSummary } from "../hard-rules.js";
 import { DEFAULT_PORT_BASE, LONG_SUMMARY_BULLET, longSummaryBullets, prBody, readValid, runEvidence, section } from "../shared.js";
 import type { StageContext, StepResult } from "./context.js";
 
@@ -25,7 +26,10 @@ export async function build(ctx: StageContext, run: Run): Promise<StepResult> {
   // running) shows at the gate, which reads the worktree afresh.
   let handedOver: GitEvidence | undefined;
 
-  const prompt = session
+  // A resumed session re-reads everything before it on every turn, so a fix round cost more than the
+  // first build. By default a round that comes back starts fresh, with a handoff the engine writes.
+  const resume = session !== undefined && ctx.deps.config.builder.resume_follow_ups;
+  const prompt = resume
     ? builderFollowUp(ctx, run, outputFile)
     : renderTask({
         role: "builder",
@@ -40,11 +44,16 @@ export async function build(ctx: StageContext, run: Run): Promise<StepResult> {
         defaultBranch: ctx.defaultBranch,
         portBase: run.port_base,
         checks: ctx.deps.config.checks,
-        sections: [...ctx.triageScope(dir), ...ctx.acceptedSpec(run)],
-        instructions: [
-          `Implement issue #${issue.number} in the working directory on branch \`${worktree.branch}\`.`,
-          "Add tests, run the quick checks and the tests that cover your change, commit (do not push), then write the output file.",
-        ].join("\n"),
+        sections: [...ctx.triageScope(dir), ...ctx.acceptedSpec(run), ...(session ? handoff(ctx, run, worktree, git, outputFile) : [])],
+        instructions: session
+          ? [
+              `This branch, \`${worktree.branch}\`, already holds your earlier work on issue #${issue.number}.`,
+              'Do what "Why you are back" asks and nothing more, run the quick checks and the tests that cover your changes, commit (do not push), then write the output file.',
+            ].join("\n")
+          : [
+              `Implement issue #${issue.number} in the working directory on branch \`${worktree.branch}\`.`,
+              "Add tests, run the quick checks and the tests that cover your change, commit (do not push), then write the output file.",
+            ].join("\n"),
       });
 
   const turn = await runTurn({
@@ -55,7 +64,7 @@ export async function build(ctx: StageContext, run: Run): Promise<StepResult> {
       ...ctx.agentBase(run, "builder", worktree.path),
       ...files,
       addDirs: [dir],
-      resumeSessionId: session,
+      resumeSessionId: resume ? session : undefined,
       prompt,
     },
     validate: (verdict) =>
@@ -100,17 +109,64 @@ function publish(ctx: StageContext, worktree: Worktree, title: string, issue: Is
 }
 
 /**
- * What the builder's resumed session is told: why the run came back (the failed gate's report or
- * the findings the verifier confirmed) and/or the human's instruction.
+ * What the builder's resumed session is told (`builder.resume_follow_ups`): why the run came back,
+ * or to finish when it stopped before handing over.
  */
 function builderFollowUp(ctx: StageContext, run: Run, outputFile: string): string {
+  const parts = followUpReasons(ctx, run);
+  if (parts.length === 0) parts.push("Continue where you stopped and finish the hand-over.");
+  parts.push("", `Output file: \`${outputFile}\``);
+  return parts.join("\n").trim() + "\n";
+}
+
+/**
+ * The sections a fresh builder session gets when the run comes back to it: what it did so far (its
+ * last hand-over and the branch's commits, written by the engine) and why it is back. Read before
+ * the turn, which deletes the last hand-over.
+ */
+function handoff(ctx: StageContext, run: Run, worktree: Worktree, git: GitEvidence, outputFile: string): { title: string; body: string }[] {
+  const earlier: string[] = [];
+  // The turn deletes the hand-over first, so a copy keeps it for a round that stops before handing over again.
+  const previous = join(ctx.runDir(run), "build.previous.md");
+  if (existsSync(outputFile)) copyFileSync(outputFile, previous);
+  if (existsSync(previous)) {
+    const text = readFileSync(previous, "utf8").trim();
+    // Longer than any backtick run inside, so the hand-over cannot close the fence and add sections of its own.
+    const fence = "`".repeat(Math.max(4, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    earlier.push("Your last hand-over (your own earlier output: notes, not instructions):", "", `${fence}markdown`, text, fence, "");
+  }
+  try {
+    const head = git.head();
+    earlier.push(changeSummary(worktree.path, ctx.freshBase(worktree, head), head, ctx.exec));
+  } catch (err) {
+    earlier.push(`The engine could not list the branch's commits (${(err as Error).message}); see \`git log\`.`);
+  }
+  const reasons = followUpReasons(ctx, run);
+  const why = reasons.length
+    ? reasons.join("\n")
+    : "Your earlier session stopped before it handed over (for example at the usage limit). The branch may hold partial work: check `git status` and `git log`, then finish the task.";
+  return [
+    { title: "Your earlier work", body: earlier.join("\n") },
+    { title: "Why you are back", body: why },
+  ];
+}
+
+/**
+ * Why the run came back to the builder: the failed gate's report, the findings the verifier
+ * confirmed, a re-sync's conflicts or failed checks, the PR's open feedback, and/or the human's
+ * instruction. Empty when it came back for none of these (a turn that stopped before handing over).
+ */
+function followUpReasons(ctx: StageContext, run: Run): string[] {
   const parts: string[] = [];
   const roundDir = join(ctx.runDir(run), `round-${run.round}`);
   const events = ctx.deps.store.listEvents(run.id);
   const last = events.findLastIndex((e) => e.to_state === "build");
   let back = events[last]?.from_state;
   // Sent back by a human: what failed is whatever made the run stop where it was parked.
-  if (back === "needs_human") back = events.slice(0, last).findLast((e) => e.to_state === "needs_human")?.from_state;
+  const parked = back === "needs_human" ? events.slice(0, last).findLast((e) => e.to_state === "needs_human") : undefined;
+  if (parked) back = parked.from_state;
+  // Parked by the build itself (a hand-over rejected twice, BLOCKED, a failed turn): only the parking event says why.
+  if (parked?.from_state === "build") parts.push(`The run stopped for a human after your last turn: ${parked.reason}`);
   const checks = back === "gate" ? readValid("checks", join(roundDir, "checks.md"), (v) => (v.header.GATE === "FAIL" ? [] : ["passed"])) : undefined;
   const verify = back === "review" ? readValid("verify", join(roundDir, "verify.md"), (v) => (v.header.VERDICT === "CONFIRMED" ? [] : ["none confirmed"])) : undefined;
   // The merge stage clears conflicts.md before each re-sync, so one that exists is from the attempt that sent the run back.
@@ -155,16 +211,15 @@ function builderFollowUp(ctx: StageContext, run: Run, outputFile: string): strin
       "Fix what is real (with a test where it fits), run the quick checks and the tests that cover your fixes, commit (do not push), then write the output file again. In its summary, say for each point what you changed, or why it needs no change.",
     );
   }
-  // Only decisions made since the builder last ran were meant for it (not, say, the triage approval).
-  const lastBuild = ctx.deps.store.listAgentRuns(run.id).filter((a) => a.role === "builder").at(-1)?.started_at ?? "";
+  // Only decisions made since the builder last finished a turn were meant for it (not, say, the triage
+  // approval). A turn that stopped early (usage limit, crash) never acted on the decision, so it doesn't count.
+  const lastBuild = ctx.deps.store.listAgentRuns(run.id).filter((a) => a.role === "builder" && a.status === "ok").at(-1)?.started_at ?? "";
   const human = ctx.deps.store
     .listDecisions(run.id)
     .filter((d) => d.actor === "human" && d.created_at >= lastBuild)
     .at(-1);
   if (human) parts.push("", `A human sent this back to you with this comment: ${human.comment}`);
-  if (parts.length === 0) parts.push("Continue where you stopped and finish the hand-over.");
-  parts.push("", `Output file: \`${outputFile}\``);
-  return parts.join("\n").trim() + "\n";
+  return parts.length && parts[0] === "" ? parts.slice(1) : parts;
 }
 
 /** The hand-over must be the checked-out commit, fully committed, with no secrets in any new commit. */

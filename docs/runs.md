@@ -78,7 +78,7 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - The worker then starts and continues nothing more; runs already going carry on, and stop when they hit it too.
 - The pause lasts until the reset time the agent reported, or 30 minutes when it didn't say.
 - Then the worker continues the stopped runs before anything new.
-- Without a worker, run `factory run` again after the reset: it continues the same agent session.
+- Without a worker, run `factory run` again after the reset: it continues the stopped stage.
 
 ### Stopping
 

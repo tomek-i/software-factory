@@ -1,6 +1,7 @@
 import { factoryConfigSchema } from "@factory/shared";
 import { describe, expect, it } from "vitest";
-import { hardRuleHits, isManifest } from "./hard-rules.js";
+import type { CommandRunner } from "../util/exec.js";
+import { changeSummary, hardRuleHits, isManifest } from "./hard-rules.js";
 
 describe("hard rules on dependencies", () => {
   it("reads only the manifests among the changed files, since only they can declare dependencies", () => {
@@ -30,5 +31,36 @@ describe("hard rules on dependencies", () => {
     for (const path of ["src/index.ts", "README.md", "package-lock.json", "go.sum", "requirements.md"]) {
       expect(isManifest(path), path).toBe(false);
     }
+  });
+});
+
+describe("changeSummary", () => {
+  it("lists the commits one per line and the files changed, with git's diff programs off", () => {
+    const calls: string[][] = [];
+    const run: CommandRunner = (_cmd, args) => {
+      calls.push(args);
+      if (args.includes("log")) return { code: 0, stdout: "abc1234 feat: broken\n", stderr: "" };
+      return { code: 0, stdout: " feature.txt | 1 +\n 1 file changed, 1 insertion(+)\n", stderr: "" };
+    };
+
+    const summary = changeSummary("/repo", "base", "head", run);
+
+    expect(summary).toContain("abc1234 feat: broken");
+    expect(summary).toContain("feature.txt | 1 +");
+    expect(calls.map((a) => a.slice(a.indexOf("core.pager=cat") + 1))).toEqual([
+      ["log", "--no-color", "--no-decorate", "--oneline", "base..head"],
+      ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "base...head"],
+    ]);
+    for (const args of calls) expect(args).toEqual(expect.arrayContaining(["--no-replace-objects", "diff.external="]));
+  });
+
+  it("says so when the branch has no commits of its own yet", () => {
+    const run: CommandRunner = () => ({ code: 0, stdout: "", stderr: "" });
+    expect(changeSummary("/repo", "base", "head", run).match(/\(none\)/g)).toHaveLength(2);
+  });
+
+  it("throws when git fails, so the caller can say the commits could not be listed", () => {
+    const run: CommandRunner = () => ({ code: 128, stdout: "", stderr: "bad revision" });
+    expect(() => changeSummary("/repo", "base", "head", run)).toThrow(/git log failed: bad revision/);
   });
 });

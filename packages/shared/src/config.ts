@@ -199,6 +199,13 @@ export const factoryConfigSchema = z.object({
       max_resyncs: z.number().int().min(1).default(3),
     })
     .prefault({}),
+  builder: z
+    .object({
+      // A fix round resumed the builder's whole earlier session, so every turn re-read all of it and
+      // cost more than the first build. Off: each round starts fresh with a handoff the engine writes.
+      resume_follow_ups: z.boolean().default(false),
+    })
+    .prefault({}),
   reviews: z
     .object({
       always: z.array(z.enum(REVIEWER_LENSES)).default(["code", "security", "docs"]),
