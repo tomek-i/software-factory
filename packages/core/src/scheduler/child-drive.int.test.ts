@@ -31,7 +31,9 @@ if (mode === "done") {
     process.disconnect();
   });
 } else if (mode === "ignore") {
+  // Deaf to the stop and to SIGTERM alike, as a child stuck in a long check would be.
   process.on("message", () => {});
+  process.on("SIGTERM", () => {});
   setInterval(() => {}, 1000);
 } else if (mode === "crash") {
   console.error("boom: the store is locked");
@@ -96,6 +98,18 @@ describe("childDrive", () => {
     expect(store.getRun(run.id)!.lease_owner).toBeNull();
     expect(store.getAgentRun(agent.id)!.status).toBe("cancelled");
   }, 20_000);
+
+  it("leaves a run alone that someone else holds by the time a child dies", async () => {
+    const { store, run, driving } = setup("crash");
+    store.releaseLease(run.id, "serve-1");
+    store.acquireLease(run.id, "laptop-run", 60_000);
+    const theirs = store.startAgentRun({ run_id: run.id, role: "builder", model: "opus", session_id: null, log_dir: "/logs" });
+
+    await expect(driving()).rejects.toThrow(/exited with code 3/);
+
+    expect(store.getRun(run.id)!.lease_owner).toBe("laptop-run");
+    expect(store.getAgentRun(theirs.id)!.status).toBe("running");
+  });
 
   it("rejects with the child's last words when it dies without an outcome, and gives the run back", async () => {
     const { store, run, driving } = setup("crash");

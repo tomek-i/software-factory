@@ -71,6 +71,8 @@ export function childDrive(options: ChildDriveOptions): DriveFn {
         }
         killTimer = setTimeout(() => {
           if (child.pid) killTree(child.pid);
+          // killTree only sends SIGTERM off Windows, and a stuck child may not act on it.
+          if (process.platform !== "win32") child.kill("SIGKILL");
         }, options.graceMs ?? STOP_GRACE_MS);
         killTimer.unref();
       };
@@ -109,8 +111,9 @@ export function childDrive(options: ChildDriveOptions): DriveFn {
           return;
         }
         // Killed or crashed before it gave the run back: its agents may still run, and its lease would
-        // hold the run for the lease's whole life.
-        if (runId) releaseRun(store, runId, deps.owner);
+        // hold the run for the lease's whole life. Only while the lease is still ours: a child that
+        // gave it back may have let someone else take the run, with agents of their own.
+        if (runId && store.getRun(runId)?.lease_owner === deps.owner) releaseRun(store, runId, deps.owner);
         const how = signal ? `was killed (${signal})` : `exited with code ${code}`;
         const detail = stderr.trim().split("\n").slice(-3).join(" | ");
         reject(new Error(error ?? `the process driving the run ${how} before it finished${detail ? `: ${detail}` : ""}`));
@@ -123,9 +126,14 @@ export function childDrive(options: ChildDriveOptions): DriveFn {
  * from the parent, the parent going away, or Ctrl+C gives the run back, as `stop` does in-process.
  */
 export async function driveAsChild(ctx: ProjectContext, request: { issue: number; runId?: string; owner: string }): Promise<void> {
-  const send = (message: ChildMessage) => {
-    if (process.connected) process.send?.(message);
-  };
+  // Resolves once the message is written, so the result is not lost when the channel closes after it.
+  const send = (message: ChildMessage) =>
+    new Promise<void>((resolve) => {
+      if (!process.connected || !process.send) return resolve();
+      process.send(message, undefined, {}, () => resolve());
+    });
+  // The handlers are set up right before driveIssue, which runs without yielding until its started
+  // notice, so a stop can only arrive once `stop` is known.
   let stop: (() => void) | undefined;
   let stopping = false;
   const onStop = () => {
@@ -133,15 +141,22 @@ export async function driveAsChild(ctx: ProjectContext, request: { issue: number
     stopping = true;
     stop?.();
   };
+  // A second Ctrl+C (or SIGTERM) means now: the run was already given back by the first.
+  const onSignal = () => {
+    if (stopping) process.exit(130);
+    onStop();
+  };
   const onMessage = (raw: unknown) => {
     if ((raw as ParentMessage | undefined)?.type === "stop") onStop();
   };
+  // The parent went away while this process was starting up: nobody would stop or hear the run.
+  if (!process.connected) return;
   process.on("message", onMessage);
   process.on("disconnect", onStop);
-  process.on("SIGINT", onStop);
-  process.on("SIGTERM", onStop);
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   const events = new FactoryEvents();
-  events.on((event) => send({ type: "event", event }));
+  events.on((event) => void send({ type: "event", event }));
   try {
     const { outcome, run } = await driveIssue(
       ctx,
@@ -151,22 +166,21 @@ export async function driveAsChild(ctx: ProjectContext, request: { issue: number
         owner: request.owner,
         events,
         onNotice: (notice) => {
-          if (notice.type !== "started") return send({ type: "notice", notice });
+          if (notice.type !== "started") return void send({ type: "notice", notice });
           stop = notice.stop;
-          if (stopping) notice.stop();
-          send({ type: "started", run: notice.run });
+          void send({ type: "started", run: notice.run });
         },
       },
     );
-    send({ type: "result", outcome, runId: run.id });
+    await send({ type: "result", outcome, runId: run.id });
   } catch (err) {
-    send({ type: "error", message: (err as Error).message ?? String(err) });
+    await send({ type: "error", message: (err as Error).message ?? String(err) });
     process.exitCode = 1;
   } finally {
     process.off("message", onMessage);
     process.off("disconnect", onStop);
-    process.off("SIGINT", onStop);
-    process.off("SIGTERM", onStop);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
     // The open channel would keep the process alive.
     if (process.connected) process.disconnect?.();
   }
