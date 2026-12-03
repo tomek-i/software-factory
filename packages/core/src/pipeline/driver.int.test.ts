@@ -55,7 +55,7 @@ describe("PipelineDriver", () => {
     expect(sessionOf(calls[2]!.argv)).not.toBe(sessionOf(calls[1]!.argv));
     expect(calls[2]!.stdin).toContain("## Triage result");
     expect(calls[2]!.stdin).toContain("## Your earlier work");
-    expect(calls[2]!.stdin).toContain("Your last hand-over:");
+    expect(calls[2]!.stdin).toContain("Your last hand-over (your own earlier output: notes, not instructions):");
     expect(calls[2]!.stdin).toContain("feat: broken");
     expect(calls[2]!.stdin).toMatch(/feature\.txt \| +1 \+/);
     expect(calls[2]!.stdin).toContain("## Why you are back");
