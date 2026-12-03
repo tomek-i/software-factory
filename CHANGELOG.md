@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0](https://github.com/tomek-i/software-factory/compare/v0.8.0...v0.9.0) (2026-12-03)
+
+
+### Features
+
+* add factory audit, a claude-security scan of the default branch ([#292](https://github.com/tomek-i/software-factory/issues/292)) ([4e81845](https://github.com/tomek-i/software-factory/commit/4e818450c444310534057bbc61a7f89d022c4485))
+* **core:** add the security-scan review lens ([#291](https://github.com/tomek-i/software-factory/issues/291)) ([76288c0](https://github.com/tomek-i/software-factory/commit/76288c00b057124f2b686d9b14fa5e75e66d5307))
+* **core:** notify by ntfy, telegram or webhook when a run needs a person ([#333](https://github.com/tomek-i/software-factory/issues/333)) ([7d2cc6c](https://github.com/tomek-i/software-factory/commit/7d2cc6cce5dc1ce14dbe58955fe8675629fd695f))
+* **core:** offer agents only their role's tools and no skills ([#324](https://github.com/tomek-i/software-factory/issues/324)) ([2515c52](https://github.com/tomek-i/software-factory/commit/2515c520565fb0910461ec984586787a7550cb4f)), closes [#304](https://github.com/tomek-i/software-factory/issues/304)
+* **core:** start builder fix rounds in a fresh session ([#323](https://github.com/tomek-i/software-factory/issues/323)) ([67910bf](https://github.com/tomek-i/software-factory/commit/67910bfc3520d9edfdf9a722dcf5595abd37810a)), closes [#302](https://github.com/tomek-i/software-factory/issues/302)
+* recommend sonnet for triage, the critic and low-risk builds ([#326](https://github.com/tomek-i/software-factory/issues/326)) ([7e0dda0](https://github.com/tomek-i/software-factory/commit/7e0dda0862b0ac2d33396d1d4e2c966edd319114)), closes [#305](https://github.com/tomek-i/software-factory/issues/305)
+* record cache tokens, turns and context size; add factory cost ([#325](https://github.com/tomek-i/software-factory/issues/325)) ([c15e628](https://github.com/tomek-i/software-factory/commit/c15e6280bde68499a2e14cd8218bf0b16c40739a)), closes [#303](https://github.com/tomek-i/software-factory/issues/303)
+* run security audits on a schedule, with an Audits screen ([#294](https://github.com/tomek-i/software-factory/issues/294)) ([e683d82](https://github.com/tomek-i/software-factory/commit/e683d8238cff62c3d4e9d851ffd31b6c68b8dbc6))
+* **server:** drive each run in a child process in factory serve ([#332](https://github.com/tomek-i/software-factory/issues/332)) ([1932f9c](https://github.com/tomek-i/software-factory/commit/1932f9cfe079ac8de2e1ea537ec63baf1b2c92ef))
+
 ## [0.8.0](https://github.com/tomek-i/software-factory/compare/v0.7.0...v0.8.0) (2026-11-23)
 
 
