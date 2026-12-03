@@ -201,7 +201,7 @@ export function permissionProfile(
  * offered and tried. Edit rules also cover Write, which creates the output file.
  */
 export function toolsFor(settings: ClaudeSettings): string[] {
-  const tools = new Set(settings.permissions.allow.map((rule) => rule.replace(/\(.*$/, "")));
+  const tools = new Set(settings.permissions.allow.map((rule) => rule.split("(", 1)[0]!));
   if (tools.has("Edit")) tools.add("Write");
   return [...tools];
 }
