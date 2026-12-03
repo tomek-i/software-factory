@@ -45,6 +45,12 @@ describe("PipelineDriver", () => {
       expect(reviewer.stdin).toContain(join(dir, "round-2", "change.diff"));
       expect(existsSync(join(dir, "round-2", `${reviewer.role!.replace("reviewer-", "review-")}.md`))).toBe(true);
     }
+    // Each agent is offered only the tools its profile allows, and no skills.
+    const toolsOf = (argv: string[]) => argv[argv.indexOf("--tools") + 1];
+    expect(toolsOf(calls[0]!.argv)).toBe("Read,Grep,Glob,Edit,Write");
+    expect(toolsOf(calls[1]!.argv)).toBe("Read,Grep,Glob,Edit,Write,Bash");
+    for (const reviewer of reviewers) expect(toolsOf(reviewer.argv)).toBe("Read,Grep,Glob,Edit,Write");
+    for (const call of calls) expect(call.argv).toContain("--disable-slash-commands");
     expect(calls[0]!.cwd.replace(/\\/g, "/")).toBe(root.replace(/\\/g, "/"));
     expect(calls[1]!.stdin).toContain("## Triage result");
     expect(calls[2]!.stdin).toContain("The quality gate failed in round 1");
