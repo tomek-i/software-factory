@@ -39,6 +39,22 @@ describe("PipelineDriver", () => {
     expect(fake.calls()[2]!.stdin).not.toContain("approved the triage");
   });
 
+  it("starts a fresh builder session to finish a build that stopped before handing over", async () => {
+    const { driver, fake } = setup([{ output: TRIAGE() }, { stream: "rate_limited" }, buildStep("fixed")]);
+    const run = driver.startRun(12);
+    expect(await driver.drive(run.id)).toMatchObject({ kind: "rate_limited" });
+
+    await driver.drive(run.id);
+
+    const resumed = fake.calls()[2]!;
+    expect(resumed.role).toBe("builder");
+    expect(resumed.argv).not.toContain("--resume");
+    expect(resumed.stdin).toContain("## Issue");
+    expect(resumed.stdin).toContain("stopped before it handed over");
+    expect(resumed.stdin).toContain("Commits:");
+    expect(resumed.stdin).not.toContain("Your last hand-over:");
+  });
+
   it("escalates when the builder's hand-over is rejected twice", async () => {
     const uncommitted: FakeStep = { files: { "feature.txt": "fixed\n" }, output: READY };
     const { driver, store, fake, root } = setup([{ output: TRIAGE() }, uncommitted, { output: READY }]);

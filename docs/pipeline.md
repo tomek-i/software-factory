@@ -181,6 +181,16 @@ Intake is the step before triage: it fetches the issue and creates the run.
 - The PR description starts with a short brief for you (What, How it was tested).
 - The builder's implementation notes are collapsed underneath.
 
+### When the run comes back to the builder
+
+- A failed gate, confirmed findings, a re-sync or open feedback sends the run back to the builder.
+- Each such round starts a fresh builder session, so it does not re-read the whole earlier one on every turn.
+- It gets the task again (issue, triage result, spec, checks, lessons), plus a handoff the engine writes:
+  - its last hand-over, the branch's commits and the files they changed;
+  - why it is back: the gate's report, the confirmed findings, the conflicts or the feedback, and your comment if you sent it back.
+- A build that stopped before handing over (for example at the usage limit) also starts fresh, told the branch may hold partial work.
+- `builder.resume_follow_ups: true` resumes the earlier session instead (see [Configuration](configuration.md#builder)).
+
 ## Quality gate
 
 - The engine runs your `checks` on the pushed commit, plus the secret scan again.

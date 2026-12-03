@@ -78,6 +78,11 @@ loops:
   max_critic_rounds: 2
   max_resyncs: 3        # merge attempts sent back to the builder: conflicts, failed re-checks, open feedback
 
+# When a run comes back to the builder, it starts a fresh session with a summary of its earlier
+# work and why it is back. true resumes the earlier session instead, which re-reads all of it.
+builder:
+  resume_follow_ups: false
+
 # Right before merging, the factory reads the PR's unresolved review threads (not its own, not
 # outdated) and failed checks that branch protection does not require. open_feedback:
 # ask (wait for you) | fix (send them to the builder; threads only from trusted authors and

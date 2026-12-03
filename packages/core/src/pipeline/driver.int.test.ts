@@ -49,8 +49,17 @@ describe("PipelineDriver", () => {
     expect(calls[1]!.stdin).toContain("## Triage result");
     expect(calls[2]!.stdin).toContain("The quality gate failed in round 1");
     expect(calls[2]!.stdin).toContain("feature.txt is not fixed yet");
-    const firstSession = calls[1]!.argv[calls[1]!.argv.indexOf("--session-id") + 1];
-    expect(calls[2]!.argv).toEqual(expect.arrayContaining(["--resume", firstSession]));
+    // The fix round starts a fresh session with the whole task again, plus a handoff the engine wrote.
+    const sessionOf = (argv: string[]) => argv[argv.indexOf("--session-id") + 1];
+    expect(calls[2]!.argv).not.toContain("--resume");
+    expect(sessionOf(calls[2]!.argv)).not.toBe(sessionOf(calls[1]!.argv));
+    expect(calls[2]!.stdin).toContain("## Triage result");
+    expect(calls[2]!.stdin).toContain("## Your earlier work");
+    expect(calls[2]!.stdin).toContain("Your last hand-over:");
+    expect(calls[2]!.stdin).toContain("feat: broken");
+    expect(calls[2]!.stdin).toMatch(/feature\.txt \| +1 \+/);
+    expect(calls[2]!.stdin).toContain("## Why you are back");
+    expect(calls[2]!.stdin).toContain("already holds your earlier work on issue #12");
 
     expect(store.listDecisions(run.id)).toMatchObject([
       { gate: "triage", outcome: "proceed", actor: "agent" },
@@ -61,6 +70,25 @@ describe("PipelineDriver", () => {
     // The engine pushed and opened one draft PR; the second round reused it.
     expect(git(root, "ls-remote", "origin", "refs/heads/factory/12-add-the-feature").split(/\s+/)[0]).toBe(head);
     expect(prs).toEqual([{ head: "factory/12-add-the-feature", base: "main", title: "feat: add the feature", body: "## What\n- done\n\nCloses #12\n" }]);
+  });
+
+  it("resumes the builder's earlier session on a fix round when builder.resume_follow_ups is on", async () => {
+    const { driver, fake } = setup(
+      [{ output: TRIAGE() }, buildStep("broken"), buildStep("fixed", READY.replace(/TITLE: .*\n/, "")), ...reviewsPass()],
+      {
+        config:
+          "version: 1\nchecks:\n  - name: feature\n    run: node check.js\ntrust:\n  authors: [alice]\ngates:\n  triage: auto\n  review: human\nbuilder:\n  resume_follow_ups: true\n",
+      },
+    );
+    const run = driver.startRun(12);
+
+    await driver.drive(run.id);
+
+    const [, first, second] = fake.calls();
+    const firstSession = first!.argv[first!.argv.indexOf("--session-id") + 1];
+    expect(second!.argv).toEqual(expect.arrayContaining(["--resume", firstSession]));
+    expect(second!.stdin).toContain("The quality gate failed in round 1");
+    expect(second!.stdin).not.toContain("## Your earlier work");
   });
 
   it("names the hard rules the diff trips when it parks at review, and marks an --unsafe PR", async () => {

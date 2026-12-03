@@ -377,7 +377,26 @@ export function diffHardRuleHits(options: {
  * textconv, fsmonitor) are switched off: the builder could have set them in the shared repo config.
  */
 export function changeReport(cwd: string, base: string, head: string, run: CommandRunner = runCommand): string {
-  const git = (args: string[]) => {
+  const git = hardenedGit(cwd, run);
+  const log = git(["log", "--no-color", "--no-decorate", "--stat", `${base}..${head}`]);
+  const diff = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", `${base}...${head}`]);
+  return [`# Change ${base.slice(0, 7)}..${head.slice(0, 7)}`, "", "## Commits", "", log, "", "## Diff", "", diff, ""].join("\n");
+}
+
+/**
+ * The change between `base` and `head` in brief, for a builder starting a fresh session on a branch
+ * it already worked on: one line per commit and the files changed, never the diff itself.
+ */
+export function changeSummary(cwd: string, base: string, head: string, run: CommandRunner = runCommand): string {
+  const git = hardenedGit(cwd, run);
+  const log = git(["log", "--no-color", "--no-decorate", "--oneline", `${base}..${head}`]).trim();
+  const stat = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", `${base}...${head}`]).trim();
+  return ["Commits:", "", "```", log || "(none)", "```", "", "Files changed:", "", "```", stat || "(none)", "```"].join("\n");
+}
+
+/** Git with the configured diff programs (external diff, textconv, fsmonitor) off: the builder could have set them in the shared repo config. */
+function hardenedGit(cwd: string, run: CommandRunner): (args: string[]) => string {
+  return (args) => {
     const result = run(
       "git",
       ["--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "core.pager=cat", ...args],
@@ -386,7 +405,4 @@ export function changeReport(cwd: string, base: string, head: string, run: Comma
     if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr || result.stdout}`);
     return result.stdout;
   };
-  const log = git(["log", "--no-color", "--no-decorate", "--stat", `${base}..${head}`]);
-  const diff = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", `${base}...${head}`]);
-  return [`# Change ${base.slice(0, 7)}..${head.slice(0, 7)}`, "", "## Commits", "", log, "", "## Diff", "", diff, ""].join("\n");
 }
