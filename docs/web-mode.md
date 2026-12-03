@@ -8,6 +8,8 @@ The commands are in [Using the factory](usage.md#web-mode).
 
 - `factory serve` does what `factory work --all` does: the same picking, limits and stopping, across every project in the project list (see [Working through the queue](runs.md#working-through-the-queue)).
 - `factory stop`, `factory stop --now` and Ctrl+C stop it as they stop `factory work`.
+- It drives each run in a child process of its own, so a run's git, GitHub and check commands never hold up the web app.
+  Their progress still streams live; a child stopped by `factory stop --now` that does not give its run back within 10 seconds is killed, its agents with it.
 - It serves a web app for every project in the project list.
 - It listens on `http://127.0.0.1:4180` unless `--port` says otherwise.
 - It prints a link with a session token and opens it in your browser.
