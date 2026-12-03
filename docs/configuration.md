@@ -148,7 +148,7 @@ See [Pipeline: Deep security scan](pipeline.md#deep-security-scan) for what it d
 
 - `scan_tool` applies to `factory audit` too: `off` turns audits off.
 - The scan runs many agents on your Claude Code login, so it costs several times a review lens.
-- Its model is `models.reviews.security-scan` (and `models.high_risk.security-scan`), else Opus.
+- Its model is `models.reviews.security-scan` (and `models.high_risk.security-scan` or `models.low_risk.security-scan` by the rated risk), else Opus.
   `default` and `roles.reviewer` don't reach it: the scan runs its agents in auto mode, which not every model supports.
 
 ## models
@@ -160,6 +160,8 @@ The model and effort for each agent role and review lens, with overrides by the 
 - Triage itself runs before there is a rating, so neither applies to it.
 - Triage and the spec critic are recommended sonnet at medium effort: they read and judge text, which sonnet does well for much less.
 - Most specific wins: `high_risk` or `low_risk` > `reviews` (per lens) > `roles` > `default`.
+- Model and effort resolve separately: a `roles.builder` that sets only the effort still gets the recommended `low_risk` model on a LOW run.
+  Set the builder's model to keep it on every run.
 
 - Left out, every agent uses the recommended model.
   The recommendations are `DEFAULT_MODELS` in `packages/shared/src/config.ts`, shown commented out in a new config.

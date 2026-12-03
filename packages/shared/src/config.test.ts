@@ -83,6 +83,9 @@ describe("securityScanModel", () => {
     const own = factoryConfigSchema.parse({ version: 1, models: { reviews: { "security-scan": "sonnet" }, high_risk: { "security-scan": "fable" } } });
     expect(securityScanModel(own, "MEDIUM")).toBe("sonnet");
     expect(securityScanModel(own, "HIGH")).toBe("fable");
+    const low = factoryConfigSchema.parse({ version: 1, models: { low_risk: { "security-scan": "sonnet" } } });
+    expect(securityScanModel(low, "LOW")).toBe("sonnet");
+    expect(securityScanModel(low, "MEDIUM")).toBe("opus");
   });
 
   it("keeps the deep scan out of the lenses you pick in reviews", () => {

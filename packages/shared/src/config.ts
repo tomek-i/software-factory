@@ -316,8 +316,9 @@ export type FactoryConfigInput = z.input<typeof factoryConfigSchema>;
 
 /**
  * The model and effort for one agent. Model and effort resolve separately, so an entry that only
- * sets effort keeps the model it would otherwise get. Within the config, most specific wins:
- * high-risk lens, high-risk role, lens, role, then `default`/`effort`. Only what the config leaves
+ * sets effort keeps the model it would otherwise get. Within the config, most specific wins: the
+ * lens, then the role, in the group for the rated risk (`high_risk` or `low_risk`), then lens, role,
+ * then `default`/`effort`. Only what the config leaves
  * open comes from the recommendations (DEFAULT_MODELS), in the same order.
  */
 export function resolveModel(
@@ -351,6 +352,7 @@ export function resolveModel(
  * meant for the agent lenses must not reach it.
  */
 export function securityScanModel(config: Pick<FactoryConfig, "models">, risk?: "LOW" | "MEDIUM" | "HIGH"): string {
-  const { high_risk, reviews } = config.models;
-  return (risk === "HIGH" ? high_risk["security-scan"]?.model : undefined) ?? reviews["security-scan"]?.model ?? DEFAULT_MODELS.reviews["security-scan"].model;
+  const { high_risk, low_risk, reviews } = config.models;
+  const group = risk === "HIGH" ? high_risk : risk === "LOW" ? low_risk : undefined;
+  return group?.["security-scan"]?.model ?? reviews["security-scan"]?.model ?? DEFAULT_MODELS.reviews["security-scan"].model;
 }
