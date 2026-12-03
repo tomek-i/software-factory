@@ -90,6 +90,13 @@ export interface AgentRun {
   cost_usd: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  /** Turns as Claude Code counts them (the result's num_turns). */
+  turns: number | null;
+  /** The most the agent had in context on one model call, and on its last. */
+  context_peak_tokens: number | null;
+  context_final_tokens: number | null;
   log_path: string | null;
   excerpt: string | null;
   pid: number | null;
@@ -98,7 +105,19 @@ export interface AgentRun {
 }
 
 export type AgentRunResultPatch = Partial<
-  Pick<AgentRun, "session_id" | "cost_usd" | "input_tokens" | "output_tokens" | "excerpt">
+  Pick<
+    AgentRun,
+    | "session_id"
+    | "cost_usd"
+    | "input_tokens"
+    | "output_tokens"
+    | "cache_read_tokens"
+    | "cache_write_tokens"
+    | "turns"
+    | "context_peak_tokens"
+    | "context_final_tokens"
+    | "excerpt"
+  >
 > & { status: Exclude<AgentRunStatus, "running"> };
 
 /** Ports per run: app, +1 UX reviewer, +2 UI reviewer, +3 "before" app, the rest spare. */

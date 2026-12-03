@@ -138,9 +138,22 @@ factory run 12             # run issue #12 until it needs you (syncs and queues 
 factory run 12 15          # run several at once, up to concurrency.max_runs; lines are prefixed [#12], [#15]
 factory status             # active runs: state, round, cost, waiting gate; -a/--all includes finished ones
 factory logs 12            # events and agent log excerpts; -f/--follow follows a running run
-factory show 12            # overview: state, gate, branch, PR, verdicts, files in the run folder
+factory show 12            # overview: state, gate, branch, PR, verdicts, each agent's cost, files in the run folder
 factory show 12 triage     # one file in full, e.g. triage, build, checks, approval, learn or round-2/checks.md
+factory cost               # where the agent spend went, by agent; --since 2026-11-01 for runs from that day on
 ```
+
+What `factory show` lists for each agent, and `factory cost` adds up:
+- turns, as Claude Code counts them;
+- cache read and cache write: tokens read from and written to the prompt cache, which is most of the cost;
+- output: the tokens it wrote;
+- peak context: the most it carried on one model call;
+- cost, as Claude Code reported it.
+
+`factory cost` also sets the builder's first build in each run against its later rounds.
+A first build stopped by the usage limit and continued counts as one first build.
+Its median run leaves out runs cancelled before any agent ran.
+Agents from before these were recorded show their cost only.
 
 When a run waits for you:
 

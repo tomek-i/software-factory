@@ -175,4 +175,13 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE runs ADD COLUMN resync_rounds INTEGER NOT NULL DEFAULT 0;
   `,
+  // Where an agent's tokens went: the prompt cache's reads and writes dominate the cost, turns show
+  // how long it worked, and the context size how much it carried. Null for agent runs from before.
+  `
+  ALTER TABLE agent_runs ADD COLUMN cache_read_tokens INTEGER;
+  ALTER TABLE agent_runs ADD COLUMN cache_write_tokens INTEGER;
+  ALTER TABLE agent_runs ADD COLUMN turns INTEGER;
+  ALTER TABLE agent_runs ADD COLUMN context_peak_tokens INTEGER;
+  ALTER TABLE agent_runs ADD COLUMN context_final_tokens INTEGER;
+  `,
 ];

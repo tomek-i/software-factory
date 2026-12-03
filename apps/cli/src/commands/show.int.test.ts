@@ -46,6 +46,25 @@ function setup(files: Record<string, string>, fields: { branch?: string; pr_numb
 }
 
 describe("factory show <run>", () => {
+  it("lists each agent with its turns, cache use, peak context and cost", () => {
+    const { dir, root, runId } = setup({ "triage.md": TRIAGE });
+    const store = new Store(join(root, ".factory", "factory.db"));
+    const triage = store.startAgentRun({ run_id: runId, role: "triage", model: "sonnet", effort: "medium", session_id: null, log_dir: "/logs" });
+    store.finishAgentRun(triage.id, { status: "ok", cost_usd: 0.25, turns: 6, cache_read_tokens: 48_000, cache_write_tokens: 9_500, output_tokens: 1200, context_peak_tokens: 14_250 });
+    // From before usage was recorded: its cost only.
+    const builder = store.startAgentRun({ run_id: runId, role: "builder", model: "opus", session_id: null, log_dir: "/logs" });
+    store.finishAgentRun(builder.id, { status: "ok", cost_usd: 1.5 });
+    store.close();
+
+    const lines = runShow(dir, "16").split("\n");
+    const at = lines.indexOf("Agents ($1.75)");
+    expect(lines.slice(at + 1, at + 4)).toEqual([
+      "  agent    model          status  turns  cache read  cache write  output  peak context   cost",
+      "  triage   sonnet/medium  ok          6       48.0k         9.5k    1.2k         14.3k  $0.25",
+      "  builder  opus           ok          -           -            -       -             -  $1.50",
+    ]);
+  });
+
   it("lists the gate run again after the re-sync and the approver's decision", () => {
     const { dir } = setup({
       "round-2/checks.md": checks("PASS", "round two"),

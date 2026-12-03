@@ -247,6 +247,8 @@ describe("createAgentRunner", () => {
 
     const [record] = store.listAgentRuns(run.id);
     expect(record).toMatchObject({ status: "ok", cost_usd: 0.0421, session_id: result.sessionId, pid: null });
+    // Cache use and turns from the result; the context size from the largest and the last model call.
+    expect(record).toMatchObject({ cache_read_tokens: 5000, cache_write_tokens: 5300, turns: 3, context_peak_tokens: 5500, context_final_tokens: 5500 });
     expect(record!.excerpt).toContain("Read: /repo/README.md");
     expect(seen.map((e) => e.type)).toEqual(["agent:start", "agent:activity", "agent:activity", "agent:end"]);
   });

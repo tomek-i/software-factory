@@ -8,6 +8,39 @@ describe("applyStreamLine", () => {
     expect(summary).toEqual({ activity: [] });
   });
 
+  it("records the cache's reads and writes and the turns from the result", () => {
+    const summary = emptySummary();
+    applyStreamLine(
+      summary,
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        num_turns: 7,
+        total_cost_usd: 0.5,
+        usage: { input_tokens: 30, output_tokens: 900, cache_read_input_tokens: 120_000, cache_creation_input_tokens: 15_000 },
+      }),
+    );
+    expect(summary.result).toMatchObject({ inputTokens: 30, outputTokens: 900, cacheReadTokens: 120_000, cacheWriteTokens: 15_000, numTurns: 7 });
+  });
+
+  it("takes the context size from each model call, never from the summed result", () => {
+    const summary = emptySummary();
+    const call = (input: number, read: number, write: number) =>
+      JSON.stringify({ type: "assistant", message: { content: [], usage: { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write } } });
+    applyStreamLine(summary, call(10, 0, 8_000));
+    applyStreamLine(summary, call(5, 8_000, 20_000));
+    applyStreamLine(summary, call(3, 12_000, 1_000));
+    expect(summary.context).toEqual({ peak: 28_005, last: 13_003 });
+    applyStreamLine(summary, JSON.stringify({ type: "result", subtype: "success", usage: { input_tokens: 18, cache_read_input_tokens: 20_000, cache_creation_input_tokens: 29_000 } }));
+    expect(summary.context).toEqual({ peak: 28_005, last: 13_003 });
+  });
+
+  it("leaves the context size unset when no call reported usage", () => {
+    const summary = emptySummary();
+    applyStreamLine(summary, JSON.stringify({ type: "assistant", message: { content: [] } }));
+    expect(summary.context).toBeUndefined();
+  });
+
   it("treats a rate-limit retry as a limit even without a rejection event", () => {
     const summary = emptySummary();
     applyStreamLine(summary, '{"type":"system","subtype":"api_retry","error":"rate_limit","session_id":"s"}');
