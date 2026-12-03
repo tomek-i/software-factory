@@ -8,6 +8,7 @@ import type { FactoryEvents } from "../events.js";
 import type { Store } from "../store/store.js";
 import { killTree } from "../util/process.js";
 import { applyStreamLine, emptySummary, type StreamSummary } from "./stream.js";
+import { NOTIFY_ENV_VARS } from "../notify/notify.js";
 
 export interface AgentRunOptions {
   runId: string;
@@ -124,6 +125,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env, options: { ghConf
  * which imports from here, so it is not reused) and ways to reach a login another way.
  */
 export const AGENT_ENV_DENYLIST = [
+  ...NOTIFY_ENV_VARS,
   "ANTHROPIC_API_KEY",
   "GH_TOKEN",
   "GITHUB_TOKEN",

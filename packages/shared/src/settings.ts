@@ -17,6 +17,7 @@ export const SETTING_SECTIONS = [
   { key: "concurrency", title: "Concurrency", about: "How many runs go on at once." },
   { key: "trust", title: "Trust", about: "Whose issues and comments count as the spec." },
   { key: "github", title: "GitHub", about: "Status labels and the daily start limit." },
+  { key: "notify", title: "Notifications", about: "Messages when a run needs you, fails or merges, by ntfy, Telegram or a webhook." },
 ] as const;
 export type SettingSection = (typeof SETTING_SECTIONS)[number]["key"];
 
@@ -192,6 +193,16 @@ export const SETTINGS: readonly Setting[] = [
   { path: "github.label_prefix", section: "github", label: "Label prefix", help: "The prefix of the status labels.", kind: { type: "string" } },
   { path: "github.max_starts_per_day", section: "github", label: "Starts per day", help: "How many new runs the worker starts per project in a rolling 24 hours. Every started run counts, cancelled and rejected ones included.", kind: { type: "integer", min: 0 } },
   { path: "github.poll_interval_sec", section: "github", label: "Poll interval (seconds)", help: "Accepted, but not used yet.", kind: { type: "integer", min: 30 } },
+
+  { path: "notify.base_url", section: "notify", label: "Web app address", help: "Where factory serve is reached from the device that gets the message; links in messages point there. Without it, messages have no link.", kind: { type: "string" } },
+  {
+    path: "notify.targets",
+    section: "notify",
+    label: "Targets",
+    help: "Where messages go: ntfy topics, Telegram chats and webhooks, each with what it hears about.",
+    kind: { type: "list" },
+    readOnly: "Set them in .factory/config.yaml; their tokens come from environment variables (see the notifications docs).",
+  },
 ];
 
 /** The value of a dotted path in an object, or undefined. */

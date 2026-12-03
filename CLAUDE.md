@@ -44,6 +44,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `gate/gate.ts`: the quality gate (`runQualityGate`); `gate/secrets.ts`: secret scan of the diff
 - `git/worktrees.ts`: creates and removes run worktrees in the repo's `.worktrees` folder; `git/commit-remote.ts`: `commitToRemote`, a commit pushed from a temporary worktree (lessons, settings)
 - `lessons/publish.ts`: the lessons PR (`publishLessons`)
+- `notify/`: notifications (`notify` in the config): `notify.ts` sends to ntfy, Telegram and webhooks (`notifyAll`, `NOTIFY_ENV_VARS` for the tokens, kept from agents and checks), `message.ts` writes the messages, `watch.ts` (`watchForNotifications`) sends them as a drive's runs move, from `driveIssue`; `service/notify.ts`: `sendTestNotification`, behind `factory notify test`
 - `drafts/`: issue writer drafts for `factory new`
 - `init/`: `factory init`, project detection and the config template
 - `service/`: the run actions every front end shares (`driveIssue`, `approveRun`, `rejectRun`, `cancelRun`, `runOverview`, `reconcileAndSweep`, lessons and drafts). They return data and throw `ServiceError`

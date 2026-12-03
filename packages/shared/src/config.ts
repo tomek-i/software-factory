@@ -50,6 +50,26 @@ export const REVIEW_LENSES = [...REVIEWER_LENSES, "security-scan"] as const;
 export type ReviewLens = (typeof REVIEW_LENSES)[number];
 export const SECURITY_SCAN_WHEN = ["off", "high_risk", "always"] as const;
 export const AUDIT_SCHEDULES = ["off", "weekly", "monthly"] as const;
+/** What a notification target hears about; `waiting` also covers the usage-limit pause. */
+export const NOTIFY_EVENTS = ["waiting", "failed", "merged"] as const;
+
+const httpUrl = z.url({ protocol: /^https?$/ });
+const notifyEvents = z.array(z.enum(NOTIFY_EVENTS)).min(1).default(["waiting", "failed"]);
+// No secrets here: the file is in the repository. Tokens, and a webhook URL that is itself a secret,
+// come from environment variables (see notify/notify.ts in core).
+export const notifyTargetSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ntfy"), url: httpUrl, events: notifyEvents }),
+  z.object({
+    type: z.literal("telegram"),
+    chat_id: z.union([z.string().min(1), z.number().int()]),
+    // A forum group's topic.
+    topic_id: z.number().int().optional(),
+    events: notifyEvents,
+  }),
+  // Without a url, FACTORY_WEBHOOK_URL is used: Slack and Discord webhook URLs are secrets.
+  z.object({ type: z.literal("webhook"), url: httpUrl.optional(), events: notifyEvents }),
+]);
+export type NotifyTarget = z.infer<typeof notifyTargetSchema>;
 export const SECURITY_SCAN_EFFORTS = ["low", "medium", "high"] as const;
 
 export const AGENT_ROLES = [
@@ -291,6 +311,14 @@ export const factoryConfigSchema = z.object({
       label_prefix: z.string().default("factory"),
       poll_interval_sec: z.number().int().min(30).default(120),
       max_starts_per_day: z.number().int().min(0).default(10),
+    })
+    .prefault({}),
+  // Messages when a run needs a person, fails or merges. Sending is best effort and never holds a run up.
+  notify: z
+    .object({
+      // Where `factory serve` is reached from the device that gets the message; links point there.
+      base_url: httpUrl.optional(),
+      targets: z.array(notifyTargetSchema).default([]),
     })
     .prefault({}),
 });

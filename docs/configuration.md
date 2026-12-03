@@ -27,6 +27,7 @@ The web app's [Settings screen](web-mode.md#settings) shows every setting and sa
 | [`concurrency`](#concurrency) | How many runs go on at once |
 | [`trust`](#trust) | Whose issues and comments count as the spec |
 | [`github`](#github) | Status labels and the daily start limit |
+| [`notify`](#notify) | Messages when a run needs you, fails or merges |
 
 ## project
 
@@ -196,6 +197,13 @@ Whose issues and comments count as the spec. See [Trust](trust.md).
   Work is picked locally, never from GitHub labels, so nobody on GitHub can feed issues into your factory.
 - `factory init --labels` turns them on and creates the labels.
   If you turn them on by hand instead, run `factory init` again to create the labels.
+
+## notify
+
+Messages by ntfy, Telegram or a webhook when a run needs you, fails or merges.
+No targets by default.
+Tokens come from environment variables, never from this file.
+See [Notifications](notifications.md).
 
 ## What steers the agents
 

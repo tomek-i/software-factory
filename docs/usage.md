@@ -223,6 +223,15 @@ factory serve --port 4181 --max-runs 2 --no-open
 - From the Inbox or a run's details you can approve, reject, send a run back, dismiss a code scanning alert or cancel.
 - The screens, the actions and how it stays private: [Web mode](web-mode.md).
 
+## Notifications
+
+```sh
+factory notify test        # send a test message to every target in notify.targets
+```
+
+- Messages when a run waits for you, fails or merges, by ntfy, Telegram or a webhook.
+- Setup, and the environment variables that hold the tokens: [Notifications](notifications.md).
+
 ## Move to another machine
 
 ```sh

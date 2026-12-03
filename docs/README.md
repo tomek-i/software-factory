@@ -9,6 +9,7 @@ New to the factory? Start with the [README](../README.md), then [Using the facto
 - [Writing issues from an idea](factory-new.md): `factory new`.
 - [Runs](runs.md): starting, the worker, when a run stops for you, merging on GitHub, cleanup.
 - [Web mode](web-mode.md): `factory serve` and its screens.
+- [Notifications](notifications.md): a message by ntfy, Telegram or a webhook when a run needs you.
 - [Moving between machines](moving-between-machines.md): `factory export` and `factory import`.
 - [Security audits](security-audit.md): `factory audit`, a scan of the whole default branch.
 

@@ -8,6 +8,7 @@ import { runConfigReset } from "./commands/config.js";
 import { runInit } from "./commands/init.js";
 import { runIssues, runQueue, runSync } from "./commands/issues.js";
 import { runCostReport } from "./commands/cost.js";
+import { runNotifyTest } from "./commands/notify.js";
 import { runDriveChild } from "./commands/drive.js";
 import { runLessons, runLessonsApprove, runLessonsReject } from "./commands/lessons.js";
 import { runLogin } from "./commands/login.js";
@@ -228,6 +229,15 @@ export function buildProgram(): Command {
     .option("--since <date>", "only runs started on or after this date, e.g. 2026-11-01")
     .action((options: { since?: string }) => {
       console.log(runCostReport(process.cwd(), options, { style: styleFor(process.stdout) }));
+    });
+
+  program
+    .command("notify")
+    .description("notifications when a run needs you (notify in .factory/config.yaml)")
+    .command("test")
+    .description("send a test message to every notification target")
+    .action(async () => {
+      console.log(await runNotifyTest(process.cwd(), { style: styleFor(process.stdout) }));
     });
 
   program

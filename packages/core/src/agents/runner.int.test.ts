@@ -57,6 +57,11 @@ describe("agentEnv", () => {
     expect(env).toEqual({ PATH: "/bin", ...added });
   });
 
+  it("removes the notification tokens and webhook URL, which only the factory itself sends with", () => {
+    const env = agentEnv({ FACTORY_NTFY_TOKEN: "tk", factory_telegram_bot_token: "123:abc", FACTORY_WEBHOOK_URL: "https://hooks.slack.com/x", PATH: "/bin" });
+    expect(env).toEqual({ PATH: "/bin", ...added });
+  });
+
   it("switches auto-memory off even if the caller's env tried to enable it", () => {
     const env = agentEnv({ claude_code_disable_auto_memory: "0", PATH: "/bin" });
     expect(env).toEqual({ PATH: "/bin", ...added });

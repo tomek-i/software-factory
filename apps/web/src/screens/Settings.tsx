@@ -46,7 +46,14 @@ function show(value: unknown): string {
   if (value === undefined || value === null || value === "") return "not set";
   if (Array.isArray(value)) {
     if (value.length === 0) return "none";
-    return value.map((v) => (isObject(v) && "name" in v ? `${String(v.name)} (${String(v.run ?? "")})` : String(v))).join(", ");
+    return value
+      .map((v) => {
+        if (isObject(v) && "name" in v) return `${String(v.name)} (${String(v.run ?? "")})`;
+        // A notification target: only its kind, as its URL can be a secret.
+        if (isObject(v) && "type" in v) return String(v.type);
+        return String(v);
+      })
+      .join(", ");
   }
   if (typeof value === "boolean") return value ? "on" : "off";
   if (isObject(value)) {

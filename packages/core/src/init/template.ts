@@ -138,5 +138,17 @@ github:
   label_prefix: "factory"
   poll_interval_sec: 120
   max_starts_per_day: 10
+
+# Messages when a run waits for you or fails: ntfy, Telegram or a webhook (Slack, Discord, anything).
+# No tokens here: FACTORY_NTFY_TOKEN, FACTORY_TELEGRAM_BOT_TOKEN and FACTORY_WEBHOOK_URL come from
+# the environment of factory serve, work or run. \`factory notify test\` sends a test message.
+notify:
+  # base_url: "http://my-laptop:4180"
+  targets: []
+  # - type: ntfy
+  #   url: "https://ntfy.sh/<a topic only you know>"
+  # - type: telegram
+  #   chat_id: 123456789
+  #   events: [waiting, failed, merged]
 `;
 }
