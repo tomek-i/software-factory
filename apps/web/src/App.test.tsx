@@ -1465,6 +1465,23 @@ describe("settings", () => {
     expect((await screen.findByRole("status")).textContent).toMatch(/^Saved as commit ccccccc on main\. Runs use it from now on/);
   });
 
+  it("shows notification targets by kind only, never their URLs", async () => {
+    const targets = [
+      { type: "ntfy", url: "https://ntfy.sh/secret-topic", events: ["waiting", "failed"] },
+      { type: "telegram", chat_id: 1, events: ["waiting"] },
+    ];
+    server.settings = settingsPage({
+      sections: [{ key: "notify", title: "Notifications", about: "Messages when a run needs you." }],
+      settings: [
+        { path: "notify.targets", section: "notify", label: "Targets", help: "Where messages go.", kind: { type: "list" }, readOnly: "Set them in .factory/config.yaml.", value: targets, effective: targets, default: [] },
+      ],
+    });
+    renderAt("/settings");
+
+    expect(await screen.findByText("ntfy, telegram")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("secret-topic");
+  });
+
   it("takes a setting back to its default, drops an edit undone by hand, and discards", async () => {
     server.settings = settingsPage();
     renderAt("/settings");

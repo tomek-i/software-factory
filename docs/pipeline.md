@@ -195,7 +195,7 @@ Intake is the step before triage: it fetches the issue and creates the run.
 ## Quality gate
 
 - The engine runs your `checks` on the pushed commit, plus the secret scan again.
-- Checks run without `ANTHROPIC_API_KEY`, `GH_TOKEN` or `GITHUB_TOKEN` in their environment.
+- Checks run without `ANTHROPIC_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN` or the [notification](notifications.md) secrets in their environment.
 - A failed check runs again, up to its `retries` (default 1), before the gate fails.
   - A busy machine makes tests time out, and a failure that does not repeat is not the builder's to fix.
   - A check that passes on a retry passes the gate; `checks.md` says which attempt passed, so a flaky check stays visible.

@@ -3,13 +3,15 @@ import { join } from "node:path";
 import { isTerminal, isTrustedIssue, STAGES, type FactoryConfig, type Gate, type RunState } from "@factory/shared";
 import { createAgentRunner } from "../agents/runner.js";
 import { loadTrustedConfig, trustedReader } from "../config/trusted.js";
-import type { FactoryEvents } from "../events.js";
+import { FactoryEvents } from "../events.js";
 import { fetchIssue } from "../github/issues.js";
 import { deleteMedia, MEDIA_MARKER, mediaTag } from "../github/media.js";
 import { ghPort, type GithubPort } from "../github/port.js";
 import { approveTarget, nextAfterTriage, PipelineDriver, runDirOf, waitingCommit, type DriveOutcome } from "../pipeline/driver.js";
 import { quietMentions, withoutMarkers } from "../pipeline/shared.js";
 import { resumeTargets, RunMachine } from "../pipeline/transitions.js";
+import type { NotifyDeps } from "../notify/notify.js";
+import { watchForNotifications } from "../notify/watch.js";
 import { fetchedFromGithub, type Issue, type Project, type Run, type Store } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 import { killTree } from "../util/process.js";
@@ -118,6 +120,8 @@ export interface DriveDeps extends ServiceDeps {
   /** Progress of the run: state changes, agents, checks. */
   events?: FactoryEvents;
   onNotice?: (notice: DriveNotice) => void;
+  /** For tests: how notifications are sent (`notify` in the config). */
+  notify?: NotifyDeps;
 }
 
 export interface DriveOptions {
@@ -145,7 +149,9 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
   const defaultBranch = ctx.config.project.default_branch;
   const read = trustedReader(project.repo_path, defaultBranch, deps.run);
   const config = loadTrustedConfig(read, defaultBranch);
-  const { owner, events } = deps;
+  const { owner } = deps;
+  // Notifications listen to the run's events, so there are events even when nobody else wants them.
+  const events = deps.events ?? (config.notify.targets.length ? new FactoryEvents() : undefined);
   const driver = new PipelineDriver({
     store,
     project,
@@ -176,8 +182,14 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
 
   const stop = () => releaseRun(store, run.id, owner);
   deps.onNotice?.({ type: "started", run, issue, stop });
-  const outcome = await driver.drive(run.id);
-  return { outcome, run: store.getRun(run.id)! };
+  const notifier = events && config.notify.targets.length ? watchForNotifications(store, project, config, events, deps.notify) : undefined;
+  try {
+    const outcome = await driver.drive(run.id);
+    return { outcome, run: store.getRun(run.id)! };
+  } finally {
+    // Before returning: `factory run` and a child drive exit right after, and would cut a send short.
+    await notifier?.close();
+  }
 }
 
 /**

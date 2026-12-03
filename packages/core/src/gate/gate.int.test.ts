@@ -150,13 +150,15 @@ describe("runQualityGate safety", () => {
     const { commit, gate } = setup();
     commit("feature.txt", "x\n");
     process.env.GH_TOKEN = "gho_should_not_leak";
+    process.env.FACTORY_TELEGRAM_BOT_TOKEN = "123:should_not_leak";
     try {
       const result = await gate([
-        check("env", node("process.exit(process.env.GH_TOKEN || process.env.ANTHROPIC_API_KEY ? 1 : process.env.CI ? 0 : 2)")),
+        check("env", node("process.exit(process.env.GH_TOKEN || process.env.ANTHROPIC_API_KEY || process.env.FACTORY_TELEGRAM_BOT_TOKEN ? 1 : process.env.CI ? 0 : 2)")),
       ]);
       expect(result.checks[0]).toMatchObject({ passed: true });
     } finally {
       delete process.env.GH_TOKEN;
+      delete process.env.FACTORY_TELEGRAM_BOT_TOKEN;
     }
   });
 

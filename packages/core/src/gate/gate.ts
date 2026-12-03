@@ -6,6 +6,7 @@ import type { FactoryEvents } from "../events.js";
 import { runCommand, type CommandRunner } from "../util/exec.js";
 import { killTree } from "../util/process.js";
 import { withoutVars } from "../agents/runner.js";
+import { NOTIFY_ENV_VARS } from "../notify/notify.js";
 import { scanDiffForSecrets, type SecretHit } from "./secrets.js";
 
 export type Check = FactoryConfig["checks"][number];
@@ -63,7 +64,7 @@ const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-TAIL_LINES
  * Credentials the checks never need. Checks run code the builder wrote from issue text, so they
  * must not be able to read the tokens of the person running the factory.
  */
-export const CHECK_ENV_DENYLIST = ["ANTHROPIC_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+export const CHECK_ENV_DENYLIST = ["ANTHROPIC_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", ...NOTIFY_ENV_VARS];
 
 export class GateCancelledError extends Error {}
 

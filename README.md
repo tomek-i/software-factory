@@ -84,6 +84,7 @@ Everything else: [Using the factory](docs/usage.md).
 - [Using the factory](docs/usage.md): every command, from install to cleanup.
 - [Configuration](docs/configuration.md): what `.factory/config.yaml` sets.
 - [Pipeline](docs/pipeline.md): what each stage does.
+- [Notifications](docs/notifications.md): a message on your phone when a run needs you.
 
 All docs: [docs/](docs/README.md).
 

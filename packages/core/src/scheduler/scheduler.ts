@@ -5,6 +5,8 @@ import { fetchIssue } from "../github/issues.js";
 import type { GithubPort } from "../github/port.js";
 import type { DriveOutcome } from "../pipeline/driver.js";
 import { listRegistered, type RegistryEntry } from "../registry.js";
+import { pausedNotification } from "../notify/message.js";
+import { notifyAll, type NotifyDeps } from "../notify/notify.js";
 import { auditDue, listAudits, type AuditRecord } from "../security/audit.js";
 import { auditProject } from "../service/audit.js";
 import { openRegisteredProject, type ProjectContext } from "../service/project.js";
@@ -90,6 +92,8 @@ export interface SchedulerOptions {
   audits?: (ctx: ProjectContext) => Pick<AuditRecord, "status" | "started_at">[];
   onEvent?: (event: SchedulerEvent) => void;
   tickMs?: number;
+  /** For tests: how the usage-limit notification is sent. */
+  notify?: NotifyDeps;
 }
 
 export const DEFAULT_MAX_RUNS = 3;
@@ -584,7 +588,7 @@ export class Scheduler {
     void driving
       .then(({ outcome, run }) => {
         this.emit({ type: "finished", project: name, issue, run, outcome });
-        if (outcome.kind === "rate_limited") this.pause(outcome.resetsAt);
+        if (outcome.kind === "rate_limited") this.pause(outcome.resetsAt, project, issue);
         if (outcome.kind === "stopped") this.coolDown(project, issue, this.now());
       })
       .catch((err: unknown) => {
@@ -598,13 +602,23 @@ export class Scheduler {
   }
 
   /** One account: a usage limit stops every start and continuation until it resets. */
-  private pause(resetsAt: string | undefined): void {
+  private pause(resetsAt: string | undefined, project: Opened, issue: number): void {
     const now = this.now();
     const reset = resetsAt ? Date.parse(resetsAt) : NaN;
     const until = Number.isNaN(reset) || reset <= now ? now + RATE_LIMIT_BACKOFF_MS : Math.max(reset, now + MIN_PAUSE_MS);
     if (this.pausedUntil !== undefined && this.pausedUntil >= until) return;
     this.pausedUntil = until;
-    this.emit({ type: "paused", until: new Date(until).toISOString() });
+    const iso = new Date(until).toISOString();
+    this.emit({ type: "paused", until: iso });
+    // Once per pause, however many runs hit the limit: to the targets of the project whose run did.
+    const notify = this.config(project, now)?.notify;
+    if (!notify?.targets.length) return;
+    const name = project.ctx.project.name;
+    void notifyAll(notify, pausedNotification(project.ctx.project, iso), this.options.notify).then((sent) => {
+      for (const { target, error } of sent) {
+        if (error) this.emit({ type: "notice", project: name, issue, message: `notification to ${target} failed: ${error}` });
+      }
+    });
   }
 
   private coolDown(project: Opened, issue: number | "audit", now: number): void {

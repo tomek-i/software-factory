@@ -14,6 +14,7 @@ Read this to know what an agent working on untrusted issue text can and can't do
 - The deep security scan starts its own Claude Code sessions through the plugin, so this does not apply to it.
 - The allowlist limits writes, the shell and the web, not reads (see [Read access](#read-access)).
 - `ANTHROPIC_API_KEY` is removed from their environment, so runs use your subscription, not API billing.
+- So are the [notification](notifications.md) tokens and webhook URL.
 - They don't get your GitHub login.
 - The engine pushes, opens PRs and merges itself; agents never need to.
 - Agent text the factory posts on an issue (the spec, the critic's problems and questions) has its `@mentions` in backticks.
