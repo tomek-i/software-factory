@@ -171,6 +171,15 @@ describe("claudeArgs", () => {
     expect(args.join(" ")).toContain("--effort low");
   });
 
+  it("offers only the tools the profile allows, and no skills", () => {
+    const args = claudeArgs({ ...base, tools: ["Read", "Grep", "Edit", "Write"] }, "sess-1");
+    // --tools takes a variadic list, so its one comma-joined value must be followed by another flag.
+    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Edit,Write");
+    expect(args[args.indexOf("--tools") + 2]).toMatch(/^--/);
+    expect(args).toContain("--disable-slash-commands");
+    expect(claudeArgs(base, "sess-1")).not.toContain("--tools");
+  });
+
   it("resumes an existing session", () => {
     const args = claudeArgs({ ...base, resumeSessionId: "sess-1" }, "sess-1");
     expect(args.join(" ")).toContain("--resume sess-1");

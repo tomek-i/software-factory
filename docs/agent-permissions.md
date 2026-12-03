@@ -9,6 +9,9 @@ Read this to know what an agent working on untrusted issue text can and can't do
 - The allowlist is written to `.factory/runs/<run>/agent/`.
 - They ignore your own Claude Code settings, hooks and MCP servers (`--setting-sources ""`, `--strict-mcp-config`).
 - So nothing outside the allowlist applies to an agent reading issue text.
+- They are offered only the built-in tools their allowlist allows (`--tools`): file tools, plus the shell and a todo list for the builder.
+- They get no skills or slash commands (`--disable-slash-commands`), so Claude Code's built-in skills cost no context.
+- The deep security scan starts its own Claude Code sessions through the plugin, so this does not apply to it.
 - The allowlist limits writes, the shell and the web, not reads (see [Read access](#read-access)).
 - `ANTHROPIC_API_KEY` is removed from their environment, so runs use your subscription, not API billing.
 - They don't get your GitHub login.

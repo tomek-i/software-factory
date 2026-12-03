@@ -23,6 +23,8 @@ export interface AgentRunOptions {
   systemPromptFile: string;
   /** Claude Code settings JSON with the role's permission profile. */
   settingsFile: string;
+  /** The built-in tools it is given (`toolsFor` its profile); unset leaves Claude Code's default set. */
+  tools?: string[];
   /** Extra directories the agent may use besides cwd, e.g. the run folder. */
   addDirs?: string[];
   /** Folders the activity lines show paths relative to (default: cwd). */
@@ -168,6 +170,10 @@ export function claudeArgs(options: AgentRunOptions, sessionId: string): string[
     "--mcp-config",
     '{"mcpServers":{}}',
   ];
+  if (options.tools) args.push("--tools", options.tools.join(","));
+  // Claude Code's built-in skills cost context on every call and none is any use to an agent with
+  // one task. This also removes a plugin's skills, so a role given a project's skills must drop it.
+  args.push("--disable-slash-commands");
   if (options.effort) args.push("--effort", options.effort);
   if (options.maxTurns) args.push("--max-turns", String(options.maxTurns));
   for (const dir of options.addDirs ?? []) args.push("--add-dir", dir);

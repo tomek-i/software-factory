@@ -12,6 +12,7 @@ import {
   projectNotes,
   renderTask,
   rolePrompt,
+  toolsFor,
   writeRoleFiles,
   type IssueText,
   type PromptRole,
@@ -209,6 +210,33 @@ describe("issueBlock", () => {
   it("uses a fresh random marker each time", () => {
     const marker = (b: string) => /<<<ISSUE (\w+)>>>/.exec(b)![1];
     expect(marker(issueBlock(issue, false))).not.toBe(marker(issueBlock(issue, false)));
+  });
+});
+
+describe("toolsFor", () => {
+  const roles = ["issue_writer", "triage", "refine", "critic", "builder", "reviewer", "verifier", "approver", "capture", "learner"] as const;
+  const profile = (role: (typeof roles)[number]) => permissionProfile(role, { runDirFromCwd: "../..", outputFile: join(tempDir(), "out.md") });
+
+  it("gives the roles without a shell file tools only, and the builder a shell too", () => {
+    for (const role of roles) {
+      const tools = toolsFor(profile(role));
+      if (role === "builder") expect(tools.sort()).toEqual(["Bash", "Edit", "Glob", "Grep", "Read", "TodoWrite", "Write"]);
+      else expect(tools.sort()).toEqual(["Edit", "Glob", "Grep", "Read", "Write"]);
+    }
+  });
+
+  it("offers every tool an allow rule names, and none a deny rule blocks outright", () => {
+    for (const role of roles) {
+      const { permissions } = profile(role);
+      const tools = toolsFor(profile(role));
+      for (const rule of permissions.allow) expect(tools).toContain(rule.replace(/\(.*$/, ""));
+      for (const rule of permissions.deny) if (!rule.includes("(")) expect(tools).not.toContain(rule);
+    }
+  });
+
+  it("is what writeRoleFiles hands the runner", () => {
+    const settings = profile("reviewer");
+    expect(writeRoleFiles(tempDir(), "reviewer-code", "prompt", settings).tools).toEqual(toolsFor(settings));
   });
 });
 

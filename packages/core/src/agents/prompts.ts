@@ -178,7 +178,8 @@ export function permissionProfile(
   return {
     permissions: {
       // Bash only: the deny rules below are written for it, so PowerShell stays denied.
-      allow: ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+      // TodoWrite only keeps a list in the session: it lets a long build track its own steps.
+      allow: ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "TodoWrite"],
       deny: [
         ...web,
         "Edit(.factory/**)",
@@ -194,6 +195,17 @@ export function permissionProfile(
   };
 }
 
+/**
+ * The built-in tools an agent is given (`--tools`): the ones its profile allows, and no others.
+ * Each tool's description costs context on every turn, and a tool the profile denies is still
+ * offered and tried. Edit rules also cover Write, which creates the output file.
+ */
+export function toolsFor(settings: ClaudeSettings): string[] {
+  const tools = new Set(settings.permissions.allow.map((rule) => rule.split("(", 1)[0]!));
+  if (tools.has("Edit")) tools.add("Write");
+  return [...tools];
+}
+
 /** Write the role's prompt and permission profile into the run folder, where they also serve as a record. */
 export function writeRoleFiles(
   runDir: string,
@@ -201,14 +213,14 @@ export function writeRoleFiles(
   role: string,
   prompt: string,
   settings: ClaudeSettings,
-): { systemPromptFile: string; settingsFile: string } {
+): { systemPromptFile: string; settingsFile: string; tools: string[] } {
   const dir = join(runDir, "agent");
   mkdirSync(dir, { recursive: true });
   const systemPromptFile = join(dir, `${role}.md`);
   const settingsFile = join(dir, `${role}.settings.json`);
   writeFileSync(systemPromptFile, prompt);
   writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + "\n");
-  return { systemPromptFile, settingsFile };
+  return { systemPromptFile, settingsFile, tools: toolsFor(settings) };
 }
 
 export interface IssueText {
