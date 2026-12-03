@@ -307,6 +307,11 @@ export function createAgentRunner(deps: { store?: Store; events?: FactoryEvents;
       cost_usd: result.costUsd,
       input_tokens: result.inputTokens,
       output_tokens: result.outputTokens,
+      cache_read_tokens: summary.result?.cacheReadTokens,
+      cache_write_tokens: summary.result?.cacheWriteTokens,
+      turns: summary.result?.numTurns,
+      context_peak_tokens: summary.context?.peak,
+      context_final_tokens: summary.context?.last,
       excerpt: excerptOf(summary, outcome),
     });
     deps.events?.emit({

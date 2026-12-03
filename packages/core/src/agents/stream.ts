@@ -15,8 +15,16 @@ export interface StreamSummary {
     costUsd?: number;
     inputTokens?: number;
     outputTokens?: number;
+    /** Tokens read from and written to the prompt cache, summed over the session's model calls. */
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     numTurns?: number;
   };
+  /**
+   * How much the agent had in context on one model call: input plus cache read plus cache write.
+   * The largest call and the last. Never from the `result` usage, which sums every call.
+   */
+  context?: { peak: number; last: number };
   /** Set when the subscription's usage limit rejected a request. */
   rateLimit?: { resetsAt?: string };
   /** Short human-readable lines describing what the agent did, for progress output. */
@@ -69,6 +77,11 @@ export function applyStreamLine(summary: StreamSummary, line: string, roots: str
     case "assistant": {
       const message = isObject(event.message) ? event.message : {};
       const content = Array.isArray(message.content) ? message.content : [];
+      const usage = isObject(message.usage) ? message.usage : undefined;
+      if (usage) {
+        const size = (num(usage.input_tokens) ?? 0) + (num(usage.cache_read_input_tokens) ?? 0) + (num(usage.cache_creation_input_tokens) ?? 0);
+        if (size > 0) summary.context = { peak: Math.max(summary.context?.peak ?? 0, size), last: size };
+      }
       for (const block of content) {
         if (!isObject(block)) continue;
         const tool = describeToolUse(block, roots);
@@ -96,6 +109,8 @@ export function applyStreamLine(summary: StreamSummary, line: string, roots: str
         costUsd: num(event.total_cost_usd),
         inputTokens: num(usage.input_tokens),
         outputTokens: num(usage.output_tokens),
+        cacheReadTokens: num(usage.cache_read_input_tokens),
+        cacheWriteTokens: num(usage.cache_creation_input_tokens),
         numTurns: num(event.num_turns),
       };
       break;

@@ -92,6 +92,7 @@ export function exportSnapshot(store: Store, project: Project, options: { now?: 
       agent_runs: ofExported(
         byRun(
           `t.id, t.run_id, t.role, t.model, t.effort, t.session_id, t.status, t.cost_usd, t.input_tokens, t.output_tokens,
+           t.cache_read_tokens, t.cache_write_tokens, t.turns, t.context_peak_tokens, t.context_final_tokens,
            t.excerpt, t.started_at, t.ended_at`,
           "agent_runs",
           "t.started_at, t.rowid",
@@ -279,8 +280,10 @@ function mergeRuns(store: Store, project: Project, snapshot: Snapshot, report: I
 
   const agentRunOf = db.prepare("SELECT run_id FROM agent_runs WHERE id = ?");
   const insertAgentRun = db.prepare(
-    `INSERT INTO agent_runs (id, run_id, role, model, effort, session_id, status, cost_usd, input_tokens, output_tokens, excerpt, started_at, ended_at)
-     VALUES (@id, @run_id, @role, @model, @effort, @session_id, @status, @cost_usd, @input_tokens, @output_tokens, @excerpt, @started_at, @ended_at)`,
+    `INSERT INTO agent_runs (id, run_id, role, model, effort, session_id, status, cost_usd, input_tokens, output_tokens,
+       cache_read_tokens, cache_write_tokens, turns, context_peak_tokens, context_final_tokens, excerpt, started_at, ended_at)
+     VALUES (@id, @run_id, @role, @model, @effort, @session_id, @status, @cost_usd, @input_tokens, @output_tokens,
+       @cache_read_tokens, @cache_write_tokens, @turns, @context_peak_tokens, @context_final_tokens, @excerpt, @started_at, @ended_at)`,
   );
   for (const a of snapshot.agent_runs) {
     if (!added.has(a.run_id)) continue;

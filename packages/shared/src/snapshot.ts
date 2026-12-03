@@ -109,6 +109,12 @@ export const snapshotAgentRunSchema = z.object({
   cost_usd: z.number().nonnegative().nullable(),
   input_tokens: count.nullable(),
   output_tokens: count.nullable(),
+  // Recorded since agent runs kept their cache use, turns and context size; files from before lack them.
+  cache_read_tokens: count.nullable().default(null),
+  cache_write_tokens: count.nullable().default(null),
+  turns: count.nullable().default(null),
+  context_peak_tokens: count.nullable().default(null),
+  context_final_tokens: count.nullable().default(null),
   excerpt: z.string().nullable(),
   started_at: timestamp,
   ended_at: timestamp.nullable(),

@@ -59,7 +59,18 @@ function laptop() {
   store.recordDecision({ run_id: done.id, gate: "merge", mode: "human", outcome: "approve", actor: "human", comment: "ship it", commit_sha: "a".repeat(40) });
   const agent = store.startAgentRun({ run_id: done.id, role: "builder", model: "opus", effort: "high", session_id: "s1", log_dir: "/laptop/logs" });
   store.setAgentPid(agent.id, 4242);
-  store.finishAgentRun(agent.id, { status: "ok", cost_usd: 1.25, input_tokens: 1000, output_tokens: 200, excerpt: "done" });
+  store.finishAgentRun(agent.id, {
+    status: "ok",
+    cost_usd: 1.25,
+    input_tokens: 1000,
+    output_tokens: 200,
+    cache_read_tokens: 90_000,
+    cache_write_tokens: 12_000,
+    turns: 14,
+    context_peak_tokens: 30_000,
+    context_final_tokens: 28_000,
+    excerpt: "done",
+  });
   store.allocatePorts(done.id, 4700);
   store.acquireLease(done.id, "worker-a", 60_000);
   store.updateRunFields(done.id, { worktree_path: "/laptop/repo/.worktrees/x", branch: "factory/1-fix-it", pr_number: 9 });
@@ -160,6 +171,7 @@ describe("importSnapshot", () => {
     expect(b.store.listEvents(run.id).map((e) => e.reason)).toEqual(a.store.listEvents(run.id).map((e) => e.reason));
     expect(b.store.listDecisions(run.id)).toHaveLength(1);
     expect(b.store.listAgentRuns(run.id)).toEqual([expect.objectContaining({ id: a.agent.id, cost_usd: 1.25, input_tokens: 1000, pid: null, log_path: null })]);
+    expect(b.store.listAgentRuns(run.id)[0]).toMatchObject({ cache_read_tokens: 90_000, cache_write_tokens: 12_000, turns: 14, context_peak_tokens: 30_000, context_final_tokens: 28_000 });
     expect(b.store.getRun(a.active.id)).toBeUndefined();
 
     const before = dump(b.store);
@@ -167,6 +179,17 @@ describe("importSnapshot", () => {
     expect(importChangeCount(again)).toBe(0);
     expect(again.runs.present).toBe(1);
     expect(dump(b.store)).toEqual(before);
+  });
+
+  it("imports agent runs from a file written before cache use, turns and context size were kept", () => {
+    const a = laptop();
+    const old = carry(exportSnapshot(a.store, a.project, { now: NOW }).snapshot) as { agent_runs: Record<string, unknown>[] };
+    for (const agent of old.agent_runs) for (const key of ["cache_read_tokens", "cache_write_tokens", "turns", "context_peak_tokens", "context_final_tokens"]) delete agent[key];
+    const b = machine("/home/repo");
+
+    importSnapshot(b.store, b.project, old);
+
+    expect(b.store.listAgentRuns(a.done.id)).toEqual([expect.objectContaining({ id: a.agent.id, cost_usd: 1.25, cache_read_tokens: null, turns: null, context_peak_tokens: null })]);
   });
 
   it("merges into a store that has its own state, leaving runs it already has alone", () => {
