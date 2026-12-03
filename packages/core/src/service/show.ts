@@ -5,7 +5,7 @@ import { acceptanceCount, readAcceptanceRecord, type CriterionResult } from "../
 import { CLEANUP_MARKER } from "../pipeline/cleanup.js";
 import { refutedFindings, runDirOf } from "../pipeline/driver.js";
 import { section } from "../pipeline/shared.js";
-import type { Project, Run, Store } from "../store/store.js";
+import type { AgentRun, Project, Run, Store } from "../store/store.js";
 import { ServiceError } from "./errors.js";
 import { findRun } from "./runs.js";
 import { waitingOn, type FailureItem } from "./waiting.js";
@@ -130,6 +130,21 @@ export interface RunOverview {
   leftover?: Leftover;
   /** What a run waiting for its author (`needs_info`) asked them. Agent text derived from the issue: show it as text only. */
   questions?: string[];
+  /** Its agents in the order they ran, with what each cost. Usage is null for agents from before it was recorded. */
+  agents: AgentUsage[];
+}
+
+export interface AgentUsage {
+  role: string;
+  model: string | null;
+  effort: string | null;
+  status: AgentRun["status"];
+  turns: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  outputTokens: number | null;
+  contextPeakTokens: number | null;
+  costUsd: number | null;
 }
 
 /**
@@ -271,6 +286,18 @@ export function runOverview(store: Store, project: Project, ref: string): RunOve
     ...(issueClosed ? { issueClosed } : {}),
     ...(leftover ? { leftover } : {}),
     ...(questions ? { questions } : {}),
+    agents: store.listAgentRuns(run.id).map((a) => ({
+      role: a.role,
+      model: a.model,
+      effort: a.effort,
+      status: a.status,
+      turns: a.turns,
+      cacheReadTokens: a.cache_read_tokens,
+      cacheWriteTokens: a.cache_write_tokens,
+      outputTokens: a.output_tokens,
+      contextPeakTokens: a.context_peak_tokens,
+      costUsd: a.cost_usd,
+    })),
   };
 }
 

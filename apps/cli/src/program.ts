@@ -7,6 +7,7 @@ import { runCleanup } from "./commands/cleanup.js";
 import { runConfigReset } from "./commands/config.js";
 import { runInit } from "./commands/init.js";
 import { runIssues, runQueue, runSync } from "./commands/issues.js";
+import { runCostReport } from "./commands/cost.js";
 import { runLessons, runLessonsApprove, runLessonsReject } from "./commands/lessons.js";
 import { runLogin } from "./commands/login.js";
 import { runNew, type NewOptions } from "./commands/new.js";
@@ -218,6 +219,14 @@ export function buildProgram(): Command {
     .option("-a, --all", "include finished runs")
     .action((options: { all?: boolean }) => {
       console.log(runStatus(process.cwd(), options, { style: styleFor(process.stdout) }));
+    });
+
+  program
+    .command("cost")
+    .description("show where this project's agent spend went: by agent, and the builder's first builds against later rounds")
+    .option("--since <date>", "only runs started on or after this date, e.g. 2026-11-01")
+    .action((options: { since?: string }) => {
+      console.log(runCostReport(process.cwd(), options, { style: styleFor(process.stdout) }));
     });
 
   program

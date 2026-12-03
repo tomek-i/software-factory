@@ -1,4 +1,4 @@
-import { runFile, runOverview, type RunOverview } from "@factory/core";
+import { runFile, runOverview, type AgentUsage, type RunOverview } from "@factory/core";
 import { withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
 import type { RunDeps } from "./runs.js";
@@ -7,7 +7,7 @@ function fileList(files: string[], style: Style): string {
   return files.length ? files.map((f) => `  ${style.detail(f)}`).join("\n") : "  (none)";
 }
 
-function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, questions }: RunOverview, style: Style): string {
+function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, questions, agents }: RunOverview, style: Style): string {
   const lines = [`Run ${style.detail(run.id)}`, `  state:   ${style.state(run.state)}`];
   if (run.waiting_gate) lines.push(`  waiting: ${style.attention(`${run.waiting_gate} gate`)}`);
   // Times merging the default branch sent the run back to the builder, apart from review rounds (loops.max_resyncs).
@@ -74,8 +74,42 @@ function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFee
     }
   }
 
+  if (agents.length) lines.push("", ...agentTable(agents, style));
   lines.push("", `Files in ${style.detail(runDir)}:`, fileList(files, style), "", `Show one with \`factory show ${run.id} <file>\`, e.g. \`factory show ${run.id} triage\`.`);
   return lines.join("\n");
+}
+
+/** Token counts as `850`, `12.3k` or `1.2M`; `-` when not recorded. */
+export function tokens(n: number | null | undefined): string {
+  if (n == null) return "-";
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** Rows as aligned columns: the first `textColumns` left-aligned, the numbers after them right-aligned. */
+export function columns(header: string[], rows: string[][], textColumns: number): string[] {
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
+  const line = (cells: string[]) => cells.map((c, i) => (i < textColumns ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join("  ").trimEnd();
+  return [line(header), ...rows.map(line)];
+}
+
+/** One line per agent: where a run's cost went, and how much each agent read from the cache and carried. */
+function agentTable(agents: AgentUsage[], style: Style): string[] {
+  const total = agents.reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
+  const rows = agents.map((a) => [
+    a.role,
+    [a.model ?? "-", a.effort].filter(Boolean).join("/"),
+    a.status,
+    a.turns == null ? "-" : String(a.turns),
+    tokens(a.cacheReadTokens),
+    tokens(a.cacheWriteTokens),
+    tokens(a.outputTokens),
+    tokens(a.contextPeakTokens),
+    a.costUsd == null ? "-" : `$${a.costUsd.toFixed(2)}`,
+  ]);
+  const [header, ...body] = columns(["agent", "model", "status", "turns", "cache read", "cache write", "output", "peak context", "cost"], rows, 3);
+  return [style.title(`Agents ($${total.toFixed(2)})`), `  ${style.detail(header!)}`, ...body.map((l) => `  ${l}`)];
 }
 
 /**
