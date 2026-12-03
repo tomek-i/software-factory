@@ -185,7 +185,6 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
   const notifier = events && config.notify.targets.length ? watchForNotifications(store, project, config, events, deps.notify) : undefined;
   try {
     const outcome = await driver.drive(run.id);
-    if (outcome.kind === "rate_limited") notifier?.paused(outcome.resetsAt);
     return { outcome, run: store.getRun(run.id)! };
   } finally {
     // Before returning: `factory run` and a child drive exit right after, and would cut a send short.

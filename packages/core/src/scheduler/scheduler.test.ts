@@ -485,6 +485,39 @@ describe("Scheduler: usage limit", () => {
     expect(t.drives[1]!.run.id).toBe(t.drives[0]!.run.id);
   });
 
+  it("tells the project's notification targets once per pause, however many runs hit the limit", async () => {
+    const shop = project("shop", { version: 1, notify: { targets: [{ type: "webhook", url: "https://hooks.example/x" }, { type: "ntfy", url: "https://ntfy.example/t", events: ["merged"] }] } });
+    shop.queue(1, 2);
+    const sent: { url: string; body: { text: string } }[] = [];
+    const fetch = (async (url: string, init: RequestInit) => {
+      sent.push({ url, body: JSON.parse(init.body as string) });
+      return new Response("", { status: url.includes("hooks") ? 200 : 500 });
+    }) as unknown as typeof globalThis.fetch;
+    const t = scheduler([shop], { maxRuns: 2, notify: { fetch, env: {} } });
+    const resetsAt = new Date(t.now() + 2 * 60 * MINUTE).toISOString();
+
+    t.s.tick();
+    await t.drives[0]!.finish({ kind: "rate_limited", resetsAt });
+    await t.drives[1]!.finish({ kind: "rate_limited", resetsAt });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // The ntfy target listens to merges only.
+    expect(sent).toEqual([{ url: "https://hooks.example/x", body: expect.objectContaining({ text: `shop: usage limit reached
+Runs wait until ${resetsAt}, then carry on.` }) }]);
+  });
+
+  it("says when the usage-limit message could not be sent", async () => {
+    const shop = project("shop", { version: 1, notify: { targets: [{ type: "telegram", chat_id: 1 }] } });
+    shop.queue(1);
+    const t = scheduler([shop], { notify: { fetch: (async () => new Response("")) as unknown as typeof globalThis.fetch, env: {} } });
+
+    t.s.tick();
+    await t.drives[0]!.finish({ kind: "rate_limited" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(t.events).toContainEqual({ type: "notice", project: "shop", issue: 1, message: "notification to telegram (target 1) failed: FACTORY_TELEGRAM_BOT_TOKEN is not set" });
+  });
+
   it("waits 30 minutes when the agent didn't say when the limit resets", async () => {
     const shop = project("shop");
     shop.queue(1);

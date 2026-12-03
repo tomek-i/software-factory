@@ -5,10 +5,10 @@ It sends by [ntfy](https://ntfy.sh), Telegram, or a webhook (Slack, Discord or a
 
 ## What it sends
 
-- **waiting**: a run stopped for a person (a gate, a hard rule, a loop cap, failed checks, an agent that failed).
-  The usage limit pausing runs counts as waiting too.
-- **failed**: a run failed.
-- **merged**: a run's PR was merged.
+- **waiting**: a run stopped for a person (a gate, a hard rule, a loop cap, failed checks or confirmed findings).
+  The usage limit pausing `factory work` or `factory serve` counts as waiting too: one message per pause.
+- **failed**: a run stopped for a person because something went wrong: an error in a stage, or an agent that failed or kept writing a broken output file.
+- **merged**: a run's PR was merged, by the factory or on GitHub.
 
 Each target hears about waiting and failed unless its `events` say otherwise.
 
@@ -24,9 +24,11 @@ Messages never hold `@mentions` that would notify someone, or local paths.
 ## When it sends
 
 - For runs driven by `factory run`, `factory work` and `factory serve`, as the run moves.
+  `factory run` doesn't send the usage-limit message: it says so where you started it.
 - Once per stop: a run that waits, is resumed and waits again sends two messages.
 - A message is sent from the factory's own process, with a 5-second timeout.
-  A failed send never fails or holds up the run; the run shows a line saying which target failed and why.
+  A failed send never fails or holds up the run.
+  `factory run` and `factory work` print a line saying which target failed and why; it isn't kept with the run.
 - Moves made outside a drive aren't sent: a human cancelling a run, or `factory sync` finishing one merged on GitHub.
 
 ## Setting it up
@@ -86,6 +88,7 @@ It sends a test message to every target, whatever its `events`, and says which f
 ### Webhook
 
 - The factory posts JSON: `text` (what Slack reads), `content` (what Discord reads), and `event`, `title`, `body` and `link` for anything else.
+- Slack won't read links or `@channel` in an issue title, and Discord pings nobody (`allowed_mentions`).
 - Slack and Discord webhook URLs are secrets: leave `url` out and set `FACTORY_WEBHOOK_URL`.
 - Only one target can use `FACTORY_WEBHOOK_URL`; a second webhook needs its `url` in the config.
 

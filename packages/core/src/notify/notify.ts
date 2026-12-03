@@ -105,8 +105,18 @@ function requestFor(target: NotifyTarget, n: Notification, env: NodeJS.ProcessEn
       const url = target.url ?? env.FACTORY_WEBHOOK_URL;
       if (!url) throw new Error("the target has no url and FACTORY_WEBHOOK_URL is not set");
       const text = [n.title, n.body, n.link].filter(Boolean).join("\n");
-      // `text` is what Slack reads, `content` what Discord reads; the rest is for anything else.
-      const body = { text, content: text, event: n.event, title: n.title, body: n.body, link: n.link ?? null };
+      // `text` is what Slack reads, `content` what Discord reads; the rest is for anything else. Issue
+      // titles are anyone's text: Slack must not read `<!channel>` or a disguised `<url|link>` in them,
+      // and Discord must not ping anyone.
+      const body = {
+        text: text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+        content: text,
+        allowed_mentions: { parse: [] },
+        event: n.event,
+        title: n.title,
+        body: n.body,
+        link: n.link ?? null,
+      };
       return { url, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
     }
   }
@@ -114,9 +124,13 @@ function requestFor(target: NotifyTarget, n: Notification, env: NodeJS.ProcessEn
 
 const TAGS: Record<NotifyEvent, string> = { waiting: "raising_hand", paused: "hourglass", failed: "x", merged: "white_check_mark" };
 
-/** Header values can't hold line breaks, and Node refuses characters outside Latin-1. */
+/**
+ * Header values can't hold line breaks, and only plain ASCII arrives as written: anything else is
+ * sent RFC 2047-encoded as UTF-8, which ntfy decodes.
+ */
 function headerSafe(text: string): string {
-  return text.replace(/[\r\n]+/g, " ").replace(/[^\x20-\x7e\xa0-\xff]/g, "?");
+  const line = text.replace(/[\r\n]+/g, " ");
+  return /^[\x20-\x7e]*$/.test(line) ? line : `=?UTF-8?B?${Buffer.from(line, "utf8").toString("base64")}?=`;
 }
 
 function hideSecrets(message: string, target: NotifyTarget, env: NodeJS.ProcessEnv): string {

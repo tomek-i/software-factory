@@ -33,12 +33,16 @@ describe("notifyAll", () => {
     });
   });
 
-  it("keeps ntfy's title header to one line of characters a header can hold", async () => {
+  it("keeps ntfy's title header to one line, and sends anything but ASCII encoded as UTF-8", async () => {
     const { fetch, calls } = fakeFetch();
+    const ntfy = notify([{ type: "ntfy", url: "https://ntfy.sh/t" }]);
 
-    await notifyAll(notify([{ type: "ntfy", url: "https://ntfy.sh/t" }]), { ...MESSAGE, title: "shop #12 “quotes”\nand a break" }, { fetch, env: {} });
+    await notifyAll(ntfy, { ...MESSAGE, title: "shop #12 plain\nand a break" }, { fetch, env: {} });
+    await notifyAll(ntfy, { ...MESSAGE, title: "café #12 “quotes” 🚀" }, { fetch, env: {} });
 
-    expect((calls[0]!.init.headers as Record<string, string>).Title).toBe("shop #12 ?quotes? and a break");
+    const titles = calls.map((c) => (c.init.headers as Record<string, string>).Title!);
+    expect(titles[0]).toBe("shop #12 plain and a break");
+    expect(titles[1]).toBe(`=?UTF-8?B?${Buffer.from("café #12 “quotes” 🚀").toString("base64")}?=`);
     expect(calls[0]!.init.headers).not.toHaveProperty("Authorization");
   });
 
@@ -63,7 +67,25 @@ describe("notifyAll", () => {
 
     expect(calls[0]!.url).toBe("https://hooks.slack.com/services/T/B/x");
     const text = `${MESSAGE.title}\n${MESSAGE.body}\n${MESSAGE.link}`;
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ text, content: text, event: "waiting", title: MESSAGE.title, body: MESSAGE.body, link: MESSAGE.link });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({
+      text,
+      content: text,
+      allowed_mentions: { parse: [] },
+      event: "waiting",
+      title: MESSAGE.title,
+      body: MESSAGE.body,
+      link: MESSAGE.link,
+    });
+  });
+
+  it("keeps Slack from reading channel pings or disguised links in an issue title", async () => {
+    const { fetch, calls } = fakeFetch();
+
+    await notifyAll(notify([{ type: "webhook", url: "https://hooks.example/x" }]), { event: "waiting", title: "<!channel> <https://evil.example|docs> & co", body: "b" }, { fetch, env: {} });
+
+    const body = JSON.parse(calls[0]!.init.body as string);
+    expect(body.text).toBe("&lt;!channel&gt; &lt;https://evil.example|docs&gt; &amp; co\nb");
+    expect(body.content).toBe("<!channel> <https://evil.example|docs> & co\nb");
   });
 
   it("sends only to the targets that listen to the event; the usage-limit pause goes with waiting", async () => {
