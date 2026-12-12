@@ -16,7 +16,8 @@ export interface BacklogIssue {
   title: string;
   author: string;
   url: string;
-  labels: string[];
+  /** `color` is the label's GitHub color, 6 hex digits without `#`, or null when not known. */
+  labels: { name: string; color: string | null }[];
   queued: boolean;
   position: number | null;
   trusted: boolean;

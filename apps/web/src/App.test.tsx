@@ -981,6 +981,8 @@ describe("backlog", () => {
     };
   }
 
+  const named = (...names: string[]) => names.map((name) => ({ name, color: null }));
+
   it("says when the start limit holds the queue back, and when the next issue can start", async () => {
     const at = new Date(new Date().setHours(13, 53, 0, 0));
     const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1002,8 +1004,8 @@ describe("backlog", () => {
 
   it("shows each issue's labels and filters by one label without asking the server", async () => {
     server.backlog.issues = [
-      issue({ number: 1, title: "Broken checkout", labels: ["bug", "Area: web"] }),
-      issue({ number: 2, title: "New endpoint", labels: ["api"] }),
+      issue({ number: 1, title: "Broken checkout", labels: named("bug", "Area: web") }),
+      issue({ number: 2, title: "New endpoint", labels: named("api") }),
       issue({ number: 3, title: "Plain one" }),
     ];
     renderAt("/backlog");
@@ -1033,15 +1035,36 @@ describe("backlog", () => {
     expect(server.gets.filter((p) => p === "/api/projects/p1/issues").length).toBe(gets);
   });
 
+  it("shows a label in its GitHub color, and neutral without a valid one", async () => {
+    const labels = [
+      { name: "bug", color: "d73a4a" },
+      { name: "question", color: "fbca04" },
+      { name: "old", color: null },
+      { name: "crafted", color: "red" },
+    ];
+    server.backlog.issues = [issue({ number: 1, title: "Broken checkout", labels })];
+    renderAt("/backlog");
+
+    const row = within((await screen.findByText("Broken checkout")).closest("tr")!);
+    // The DOM reports #d73a4a as rgb().
+    expect(row.getByText("bug").style).toMatchObject({ backgroundColor: "rgb(215, 58, 74)", color: "rgb(255, 255, 255)" });
+    expect(row.getByText("question").style).toMatchObject({ backgroundColor: "rgb(251, 202, 4)", color: "rgb(0, 0, 0)" });
+    expect(row.getByText("bug").className).not.toContain("bg-muted");
+    for (const name of ["old", "crafted"]) {
+      expect(row.getByText(name).getAttribute("style")).toBeNull();
+      expect(row.getByText(name).className).toContain("bg-muted text-muted-foreground");
+    }
+  });
+
   it("falls back to all labels when a sync removes the chosen one, and hides the filter without labels", async () => {
-    server.backlog.issues = [issue({ number: 1, title: "Broken checkout", labels: ["bug"] }), issue({ number: 2, title: "New endpoint", labels: ["api"] })];
+    server.backlog.issues = [issue({ number: 1, title: "Broken checkout", labels: named("bug") }), issue({ number: 2, title: "New endpoint", labels: named("api") })];
     renderAt("/backlog");
     const user = userEvent.setup();
 
     await user.selectOptions(await screen.findByRole("combobox", { name: "Filter by label" }), "bug");
     expect(screen.queryByText("New endpoint")).toBeNull();
 
-    server.backlog = { ...server.backlog, issues: [issue({ number: 2, title: "New endpoint", labels: ["api"] }), issue({ number: 3, title: "Plain one" })] };
+    server.backlog = { ...server.backlog, issues: [issue({ number: 2, title: "New endpoint", labels: named("api") }), issue({ number: 3, title: "Plain one" })] };
     await user.click(screen.getByRole("button", { name: /Sync now/ }));
 
     expect(await screen.findByText("Plain one")).toBeTruthy();
@@ -1077,7 +1100,7 @@ describe("backlog", () => {
     const client = newQueryClient();
     render(
       <QueryClientProvider client={client}>
-        <BacklogTable project="p1" issues={[issue({ number: 1, title: "Broken checkout", labels: ["bug"] })]} label="docs" />
+        <BacklogTable project="p1" issues={[issue({ number: 1, title: "Broken checkout", labels: named("bug") })]} label="docs" />
       </QueryClientProvider>,
     );
 

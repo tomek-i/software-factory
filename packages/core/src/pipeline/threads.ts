@@ -382,6 +382,7 @@ function queueFollowup(ctx: StageContext, run: Run, number: number, title: strin
       state: "open",
       author: "ghost",
       labels: [],
+      label_colors: {},
       url: `https://github.com/${project.github_repo}/issues/${number}`,
       gh_updated_at: new Date().toISOString(),
     });

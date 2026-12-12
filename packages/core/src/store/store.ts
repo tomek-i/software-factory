@@ -131,6 +131,8 @@ export interface Issue {
   state: "open" | "closed";
   author: string;
   labels: string[];
+  /** Label name -> 6-digit hex without `#`; a label whose color is not known is not in it. */
+  label_colors: Record<string, string>;
   url: string;
   gh_updated_at: string;
   synced_at: string;
@@ -175,7 +177,7 @@ export interface StoredLesson {
 export type IssueInput = Omit<Issue, "project_id" | "synced_at" | "queued_at" | "queue_seq" | "created_by_factory">;
 
 type RunRow = Omit<Run, "unsafe"> & { unsafe: number };
-type IssueRow = Omit<Issue, "labels" | "created_by_factory"> & { labels: string; created_by_factory: number };
+type IssueRow = Omit<Issue, "labels" | "label_colors" | "created_by_factory"> & { labels: string; label_colors: string; created_by_factory: number };
 
 /**
  * `created_by_factory` of an issue a snapshot file says the factory opened, until a fetch from
@@ -186,7 +188,7 @@ export const FACTORY_CLAIM_PENDING = 2;
 
 /**
  * `synced_at` and `gh_updated_at` of an issue `factory import` added that was never fetched from
- * GitHub. Its title, body, author, labels and url stay empty until then: they would come from the file.
+ * GitHub. Its title, body, author, labels, label colors and url stay empty until then: they would come from the file.
  */
 export const NEVER_SYNCED = "1970-01-01T00:00:00.000Z";
 
@@ -196,6 +198,7 @@ export const fetchedFromGithub = (issue: Pick<Issue, "synced_at">): boolean => i
 const toIssue = (row: IssueRow): Issue => ({
   ...row,
   labels: JSON.parse(row.labels) as string[],
+  label_colors: JSON.parse(row.label_colors) as Record<string, string>,
   created_by_factory: row.created_by_factory === 1,
 });
 
@@ -292,16 +295,16 @@ export class Store {
   upsertIssue(projectId: string, issue: IssueInput): void {
     this.db
       .prepare(
-        `INSERT INTO issues (project_id, number, title, body, state, author, labels, url, gh_updated_at, synced_at)
-         VALUES (@project_id, @number, @title, @body, @state, @author, @labels, @url, @gh_updated_at, @synced_at)
+        `INSERT INTO issues (project_id, number, title, body, state, author, labels, label_colors, url, gh_updated_at, synced_at)
+         VALUES (@project_id, @number, @title, @body, @state, @author, @labels, @label_colors, @url, @gh_updated_at, @synced_at)
          ON CONFLICT (project_id, number) DO UPDATE SET
            title = excluded.title, body = excluded.body, state = excluded.state, author = excluded.author,
-           labels = excluded.labels, url = excluded.url, gh_updated_at = excluded.gh_updated_at,
+           labels = excluded.labels, label_colors = excluded.label_colors, url = excluded.url, gh_updated_at = excluded.gh_updated_at,
            synced_at = excluded.synced_at,
            queued_at = CASE WHEN excluded.state = 'closed' THEN NULL ELSE issues.queued_at END,
            queue_seq = CASE WHEN excluded.state = 'closed' THEN NULL ELSE issues.queue_seq END`,
       )
-      .run({ ...issue, project_id: projectId, labels: JSON.stringify(issue.labels), synced_at: now() });
+      .run({ ...issue, project_id: projectId, labels: JSON.stringify(issue.labels), label_colors: JSON.stringify(issue.label_colors), synced_at: now() });
   }
 
   /**

@@ -290,8 +290,8 @@ export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: 
     const issue = store.getIssue(project.id, target.issue_number)!;
     const body = `${issue.body.trimEnd()}\n\n## Answers\n\n${answer}\n`;
     (deps.github ?? ghPort(project, deps.run)).editIssueBody(target.issue_number, body);
-    const { number, title, state, author, labels, url, gh_updated_at } = issue;
-    store.upsertIssue(project.id, { number, title, body, state, author, labels, url, gh_updated_at });
+    const { number, title, state, author, labels, label_colors, url, gh_updated_at } = issue;
+    store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
   }
   const reason = answer ? "triage again: answered from the web" : "triage again from the web";
   new RunMachine(store, trustedConfig(project, ctx.config, deps.run)).transition(target.id, "triage", { reason });

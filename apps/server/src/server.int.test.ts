@@ -31,14 +31,15 @@ function memoryProject(name = "demo", path = join(tempDir(), name)): ProjectCont
   return { root: path, config, store, project };
 }
 
-function issue(ctx: ProjectContext, number: number, author = "alice") {
+function issue(ctx: ProjectContext, number: number, author = "alice", labels: string[] = [], label_colors: Record<string, string> = {}) {
   ctx.store.upsertIssue(ctx.project.id, {
     number,
     title: `Issue ${number}`,
     body: "",
     state: "open",
     author,
-    labels: [],
+    labels,
+    label_colors,
     url: `https://github.com/o/r/issues/${number}`,
     gh_updated_at: "2026-01-01T00:00:00Z",
   });
@@ -222,6 +223,20 @@ describe("projects and the backlog", () => {
         { number: 3, queued: true, position: null, run: { id: run.id, state: "intake", waitingGate: null } },
       ],
     });
+  });
+
+  it("gives each label its color, or null when there is none", async () => {
+    const ctx = memoryProject();
+    issue(ctx, 1, "alice", ["bug", "old", "constructor"], { bug: "d73a4a" });
+    const { app } = server([ctx]);
+
+    const res = await call(app, "GET", `/api/projects/${projectKey(ctx.root)}/issues`);
+
+    expect(res.json().issues[0].labels).toEqual([
+      { name: "bug", color: "d73a4a" },
+      { name: "old", color: null },
+      { name: "constructor", color: null },
+    ]);
   });
 
   it("queues an issue, fetching it first, and unqueues it, telling the event streams", async () => {

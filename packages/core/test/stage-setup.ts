@@ -14,7 +14,7 @@ import { tempDir } from "./helpers.js";
 export function stageSetup(config: Record<string, unknown> = {}, deps: Partial<DriverDeps> = {}) {
   const store = new Store(":memory:");
   const project = store.upsertProject({ name: "demo", repo_path: tempDir(), github_repo: "o/r" });
-  store.upsertIssue(project.id, { number: 12, title: "Add the feature", body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+  store.upsertIssue(project.id, { number: 12, title: "Add the feature", body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
   const parsed = factoryConfigSchema.parse({ version: 1, trust: { authors: ["alice"] }, ...config });
   const all = { store, project, config: parsed, read: () => undefined, github: {} as GithubPort, capture: {} as CapturePort, owner: "test", ...deps } as unknown as DriverDeps;
   const ctx = new StageContext(all, () => undefined);

@@ -37,7 +37,7 @@ const failedGate = renderChecks({
 describe("waitingOn", () => {
   it("says a run's issue was closed on GitHub while its PR is open, and nothing while the issue is open", () => {
     const { store, project, run } = parkedRun("merge", "waiting at merge gate: gate is set to human");
-    store.upsertIssue(project.id, { number: 1, title: "t", body: "", state: "open", author: "a", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+    store.upsertIssue(project.id, { number: 1, title: "t", body: "", state: "open", author: "a", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
     store.writeState(run.id, "needs_human", { pr_number: 7, waiting_gate: "merge" });
     expect(waitingOn(store, project, store.getRun(run.id)!).issueClosed).toBeUndefined();
 

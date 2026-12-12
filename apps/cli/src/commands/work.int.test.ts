@@ -24,7 +24,7 @@ function setup(outcomes: DriveOutcome[], issues = [12], names = ["shop"]) {
     const store = new Store(":memory:");
     const row = store.upsertProject({ name, repo_path: repo(), github_repo: `acme/${name}` });
     for (const number of issues) {
-      store.upsertIssue(row.id, { number, title: `Add thing ${number}`, body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+      store.upsertIssue(row.id, { number, title: `Add thing ${number}`, body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
       store.setQueued(row.id, number, true);
     }
     const ctx: ProjectContext = { root: row.repo_path, config: factoryConfigSchema.parse({ version: 1 }), store, project: row };

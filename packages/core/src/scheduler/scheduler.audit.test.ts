@@ -13,7 +13,7 @@ function project(name: string, config: FactoryConfigInput = { version: 1, securi
   const row = store.upsertProject({ name, repo_path: `/repos/${name}`, github_repo: `acme/${name}` });
   const ctx: ProjectContext = { root: row.repo_path, config: factoryConfigSchema.parse({ version: 1 }), store, project: row };
   const queue = (number: number) => {
-    store.upsertIssue(row.id, { number, title: `Issue ${number}`, body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+    store.upsertIssue(row.id, { number, title: `Issue ${number}`, body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
     store.setQueued(row.id, number, true);
   };
   return { name, store, row, ctx, trusted: factoryConfigSchema.parse(config), queue, entry: { path: row.repo_path, name, added_at: "t" }, past: [] as Pick<AuditRecord, "status" | "started_at">[] };

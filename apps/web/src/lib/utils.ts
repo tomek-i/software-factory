@@ -16,6 +16,18 @@ export function ago(iso: string, now = Date.now()): string {
   return `${Math.round(hours / 24)} days ago`;
 }
 
+/**
+ * A label badge's colors from its GitHub color (6 hex digits without `#`), or undefined when there
+ * is no valid one. The text is black or white by GitHub's own rule: the background's perceived
+ * lightness against a fixed threshold.
+ */
+export function labelStyle(color: string | null): { backgroundColor: string; color: string } | undefined {
+  if (color === null || !/^[0-9a-fA-F]{6}$/.test(color)) return undefined;
+  const channel = (at: number) => parseInt(color.slice(at, at + 2), 16);
+  const lightness = (0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)) / 255;
+  return { backgroundColor: `#${color}`, color: lightness > 0.453 ? "#000000" : "#ffffff" };
+}
+
 export function money(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }

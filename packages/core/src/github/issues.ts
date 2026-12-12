@@ -1,3 +1,4 @@
+import { LABEL_COLOR } from "@factory/shared";
 import type { IssueInput, Project, Store } from "../store/store.js";
 import { runCommand, type CommandRunner } from "../util/exec.js";
 
@@ -9,7 +10,7 @@ interface GhIssue {
   body: string | null;
   state: string;
   author: { login: string } | null;
-  labels: { name: string }[];
+  labels: { name: string; color: string }[];
   url: string;
   updatedAt: string;
 }
@@ -25,6 +26,8 @@ function toInput(issue: GhIssue): IssueInput {
     // Deleted accounts come back as null.
     author: issue.author?.login ?? "ghost",
     labels: issue.labels.map((l) => l.name),
+    // Colors end up in a page's style, so only plain hex gets through; the label itself always stays.
+    label_colors: Object.fromEntries(issue.labels.filter((l) => LABEL_COLOR.test(l.color)).map((l) => [l.name, l.color])),
     url: issue.url,
     gh_updated_at: issue.updatedAt,
   };
