@@ -31,6 +31,7 @@ function setup(files: Record<string, string>, fields: { branch?: string; pr_numb
     state: "open",
     author: "alice",
     labels: [],
+    label_colors: {},
     url: "https://github.com/o/r/issues/16",
     gh_updated_at: "2026-01-01T00:00:00Z",
   });

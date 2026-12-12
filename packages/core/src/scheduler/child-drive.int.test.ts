@@ -47,7 +47,7 @@ function setup(mode: "done" | "stop" | "ignore" | "crash") {
   writeFileSync(entry, FAKE_CHILD);
   const store = new Store(":memory:");
   const project = store.upsertProject({ name: "demo", repo_path: dir });
-  store.upsertIssue(project.id, { number: 7, title: "t", body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+  store.upsertIssue(project.id, { number: 7, title: "t", body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
   const run = store.createRun({ project_id: project.id, title: "t", issue_number: 7 });
   store.acquireLease(run.id, "serve-1", 60_000);
   const ctx = { root: dir, config: factoryConfigSchema.parse({ version: 1 }), store, project };

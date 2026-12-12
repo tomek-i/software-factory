@@ -103,6 +103,7 @@ export function setup(steps: FakeStep[], gates = "triage: auto", extraConfig = "
       state: "open",
       author: "alice",
       labels: [],
+      label_colors: {},
       url: `https://github.com/o/r/issues/${number}`,
       gh_updated_at: "2026-01-01T00:00:00Z",
     });

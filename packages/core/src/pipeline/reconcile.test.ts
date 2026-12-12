@@ -144,7 +144,7 @@ describe("reconcileWithGithub", () => {
 
     it("cancels a run without a PR whose issue was closed, and marks the issue closed", () => {
       const { store, project, github, config, make, reconcile } = setup({}, "/repo", { 4: CLOSED });
-      store.upsertIssue(project.id, { number: 4, title: "t", body: "", state: "open", author: "a", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+      store.upsertIssue(project.id, { number: 4, title: "t", body: "", state: "open", author: "a", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
       store.setQueued(project.id, 4, true);
       const parked = make(4, "needs_human", { waiting_gate: "triage" });
       const moved: string[] = [];
@@ -163,7 +163,7 @@ describe("reconcileWithGithub", () => {
       const { store, project, make, reconcile, askedIssues } = setup({ 3: { state: "open", draft: false, head: "h" } }, "/repo", {
         4: { state: "closed", reason: "duplicate", closedBy: [3] },
       });
-      store.upsertIssue(project.id, { number: 4, title: "t", body: "", state: "open", author: "a", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+      store.upsertIssue(project.id, { number: 4, title: "t", body: "", state: "open", author: "a", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
       const waiting = make(4, "needs_human", { pr_number: 3, waiting_gate: "merge" });
 
       expect(reconcile()).toEqual([]);
@@ -177,7 +177,7 @@ describe("reconcileWithGithub", () => {
     it("records an issue reopened on GitHub as open again, and leaves its run alone", () => {
       const issues: Record<number, Omit<IssueState, "number">> = {};
       const { store, project, make, reconcile } = setup({}, "/repo", issues);
-      store.upsertIssue(project.id, { number: 4, title: "t", body: "", state: "open", author: "a", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+      store.upsertIssue(project.id, { number: 4, title: "t", body: "", state: "open", author: "a", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
       store.closeIssue(project.id, 4);
       const parked = make(4, "needs_human", { waiting_gate: "triage" });
 

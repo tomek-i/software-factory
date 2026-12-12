@@ -45,6 +45,36 @@ describe("syncIssues", () => {
     expect(store.getIssue(project.id, 2)).toMatchObject({ author: "ghost", body: "" });
   });
 
+  it("stores label colors, dropping an invalid or missing one but not its label", () => {
+    const { store, project } = setup();
+    const labels = [
+      { name: "bug", color: "d73a4a" },
+      { name: "named", color: "red" },
+      { name: "short", color: "fff" },
+      { name: "long", color: "d73a4a00" },
+      { name: "crafted", color: "d73a4a;x" },
+      { name: "missing" },
+      { name: "__proto__", color: "FBCA04" },
+    ];
+    syncIssues(store, project, fakeGh({ list: [ghIssue(1, { labels })] }).run);
+
+    const issue = store.getIssue(project.id, 1)!;
+    expect(issue.labels).toEqual(labels.map((l) => l.name));
+    expect(Object.entries(issue.label_colors)).toEqual([
+      ["bug", "d73a4a"],
+      ["__proto__", "FBCA04"],
+    ]);
+  });
+
+  it("replaces a label's color when it changed on GitHub", () => {
+    const { store, project } = setup();
+    for (const color of ["d73a4a", "0e8a16"]) syncIssues(store, project, fakeGh({ list: [ghIssue(1, { labels: [{ name: "bug", color }] })] }).run);
+    expect(store.getIssue(project.id, 1)!.label_colors).toEqual({ bug: "0e8a16" });
+
+    fetchIssue(store, project, 1, fakeGh({ view: ghIssue(1, { labels: [{ name: "bug", color: "5319e7" }] }) }).run);
+    expect(store.getIssue(project.id, 1)!.label_colors).toEqual({ bug: "5319e7" });
+  });
+
   it("never queues an issue because of its labels", () => {
     const { store, project } = setup();
     syncIssues(store, project, fakeGh({ list: [ghIssue(1, { labels: [{ name: "factory" }] })] }).run);

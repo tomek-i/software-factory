@@ -64,7 +64,7 @@ function project(name: string, config: FactoryConfigInput = { version: 1 }) {
   const trusted = factoryConfigSchema.parse(config);
   const queue = (...numbers: number[]) => {
     for (const number of numbers) {
-      store.upsertIssue(row.id, { number, title: `Issue ${number}`, body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+      store.upsertIssue(row.id, { number, title: `Issue ${number}`, body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
       store.setQueued(row.id, number, true);
     }
   };
@@ -277,7 +277,7 @@ describe("Scheduler: starting queued issues", () => {
     const t = scheduler([shop], {
       // What fetchIssue does when GitHub says the issue was closed.
       fetchIssue: (ctx, n) => {
-        if (n === 2) ctx.store.upsertIssue(ctx.project.id, { number: 2, title: "Issue 2", body: "", state: "closed", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-02T00:00:00Z" });
+        if (n === 2) ctx.store.upsertIssue(ctx.project.id, { number: 2, title: "Issue 2", body: "", state: "closed", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-02T00:00:00Z" });
       },
     });
 

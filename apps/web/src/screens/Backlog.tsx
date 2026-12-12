@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { api, type BacklogIssue, type ProjectInfo } from "../lib/api";
 import { useProject } from "../lib/project";
 import { startLimitText } from "../lib/start-limit";
-import { ago } from "../lib/utils";
+import { ago, cn, labelStyle } from "../lib/utils";
 import { githubUrl } from "./RunDetail";
 
 function QueueButton({ project, issue }: { project: string; issue: BacklogIssue }) {
@@ -35,12 +35,12 @@ function QueueButton({ project, issue }: { project: string; issue: BacklogIssue 
 
 /** The distinct labels across the issues, sorted alphabetically regardless of case. */
 export function distinctLabels(issues: BacklogIssue[]): string[] {
-  return [...new Set(issues.flatMap((issue) => issue.labels))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  return [...new Set(issues.flatMap((issue) => issue.labels.map((l) => l.name)))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 }
 
 /** The backlog table, showing only the issues carrying `label` when one is set. */
 export function BacklogTable({ project, issues, label }: { project: string; issues: BacklogIssue[]; label: string }) {
-  const shown = label ? issues.filter((issue) => issue.labels.includes(label)) : issues;
+  const shown = label ? issues.filter((issue) => issue.labels.some((l) => l.name === label)) : issues;
   if (shown.length === 0) return <p className="text-sm text-muted-foreground">No open issues with label {label}.</p>;
   return (
     <Card>
@@ -78,11 +78,14 @@ export function BacklogTable({ project, issues, label }: { project: string; issu
               <TableCell>
                 {issue.labels.length > 0 ? (
                   <div className="flex flex-wrap gap-1">
-                    {issue.labels.map((name) => (
-                      <Badge key={name} className="border bg-muted text-muted-foreground">
-                        {name}
-                      </Badge>
-                    ))}
+                    {issue.labels.map(({ name, color }) => {
+                      const style = labelStyle(color);
+                      return (
+                        <Badge key={name} className={cn("border", !style && "bg-muted text-muted-foreground")} style={style}>
+                          {name}
+                        </Badge>
+                      );
+                    })}
                   </div>
                 ) : (
                   <span className="text-xs text-muted-foreground">none</span>

@@ -8,7 +8,7 @@ import { notifyEventOf, watchForNotifications } from "./watch.js";
 function setup(notify: object = { targets: [{ type: "webhook", url: "https://hooks.example/x", events: ["waiting", "failed", "merged"] }] }) {
   const store = new Store(":memory:");
   const project = store.upsertProject({ name: "shop", repo_path: "/repos/shop", github_repo: "acme/shop" });
-  store.upsertIssue(project.id, { number: 12, title: "Add the feature for @alice", body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+  store.upsertIssue(project.id, { number: 12, title: "Add the feature for @alice", body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
   const run = store.createRun({ project_id: project.id, title: "Add the feature", issue_number: 12 });
   const agent = store.startAgentRun({ run_id: run.id, role: "builder", model: "opus", session_id: null, log_dir: "/logs" });
   store.finishAgentRun(agent.id, { status: "ok", cost_usd: 1.25 });

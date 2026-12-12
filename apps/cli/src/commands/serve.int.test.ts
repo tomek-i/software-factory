@@ -14,7 +14,7 @@ const TOKEN = "c".repeat(64);
 function setup() {
   const store = new Store(":memory:");
   const row = store.upsertProject({ name: "shop", repo_path: "/repos/shop", github_repo: "acme/shop" });
-  store.upsertIssue(row.id, { number: 12, title: "Add thing", body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+  store.upsertIssue(row.id, { number: 12, title: "Add thing", body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
   store.setQueued(row.id, 12, true);
   const ctx: ProjectContext = { root: row.repo_path, config: factoryConfigSchema.parse({ version: 1 }), store, project: row };
   const lines: string[] = [];

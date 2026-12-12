@@ -19,6 +19,7 @@ const issue = (number: number, state: "open" | "closed" = "open"): IssueInput =>
   state,
   author: "alice",
   labels: ["bug"],
+  label_colors: { bug: "d73a4a" },
   url: `https://github.com/o/r/issues/${number}`,
   gh_updated_at: "2026-01-01T00:00:00Z",
 });
@@ -120,6 +121,7 @@ describe("exportSnapshot", () => {
     expect(snapshot.lessons.map((l) => l.rule)).toEqual(["Rule one.", "Rule two.", "Rule three."]);
     expect(snapshot.issues.map((i) => i.number)).toEqual([1, 2, 3, 4, 5]);
     expect(snapshot.issues[0]!.labels).toEqual(["bug"]);
+    expect(snapshot.issues[0]!.label_colors).toEqual({ bug: "d73a4a" });
     expect(snapshot.draft_issues).toEqual([{ draft_id: "draft-abc12345", position: 0, number: 4, fingerprint: "f0", linked: true }]);
     expect(snapshot.drafts_done).toEqual([expect.objectContaining({ draft_id: "draft-abc12345" })]);
 
@@ -190,6 +192,27 @@ describe("importSnapshot", () => {
     importSnapshot(b.store, b.project, old);
 
     expect(b.store.listAgentRuns(a.done.id)).toEqual([expect.objectContaining({ id: a.agent.id, cost_usd: 1.25, cache_read_tokens: null, turns: null, context_peak_tokens: null })]);
+  });
+
+  it("never writes the file's label colors, and accepts a file without any but not an invalid one", () => {
+    const a = laptop();
+    const file = () => carry(exportSnapshot(a.store, a.project, { now: NOW }).snapshot) as { issues: Record<string, unknown>[] };
+    const b = machine("/home/repo");
+    b.store.upsertIssue(b.project.id, { ...issue(3), label_colors: { bug: "0e8a16" } });
+
+    importSnapshot(b.store, b.project, file());
+    expect(b.store.getIssue(b.project.id, 3)!.label_colors).toEqual({ bug: "0e8a16" });
+    expect(b.store.getIssue(b.project.id, 4)!.label_colors).toEqual({}); // added by the import
+
+    const old = file();
+    for (const i of old.issues) delete i.label_colors;
+    const c = machine("/old/repo");
+    expect(importSnapshot(c.store, c.project, old).issues.added).toEqual([3, 4]);
+    expect(c.store.getIssue(c.project.id, 4)!.label_colors).toEqual({});
+
+    const crafted = file();
+    crafted.issues[0]!.label_colors = { bug: "red;x" };
+    expect(() => importSnapshot(c.store, c.project, crafted)).toThrow(/label_colors/);
   });
 
   it("merges into a store that has its own state, leaving runs it already has alone", () => {
@@ -303,7 +326,7 @@ describe("importSnapshot", () => {
       snapshot.issues.find((i) => i.number === 9)!.url = "javascript:alert(1)";
       importSnapshot(b.store, b.project, snapshot);
       const imported = b.store.getIssue(b.project.id, 9)!;
-      expect(imported).toMatchObject({ title: "", body: "", author: "", labels: [], url: "", gh_updated_at: NEVER_SYNCED, synced_at: NEVER_SYNCED });
+      expect(imported).toMatchObject({ title: "", body: "", author: "", labels: [], label_colors: {}, url: "", gh_updated_at: NEVER_SYNCED, synced_at: NEVER_SYNCED });
       expect(imported.queued_at).toBe("2026-01-01T00:00:00.000Z");
       expect(fetchedFromGithub(imported)).toBe(false);
       expect(fetchedFromGithub(b.store.getIssue(b.project.id, 1)!)).toBe(true);

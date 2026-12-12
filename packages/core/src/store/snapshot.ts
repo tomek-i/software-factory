@@ -76,12 +76,21 @@ export function exportSnapshot(store: Store, project: Project, options: { now?: 
       issues: (
         db
           .prepare(
-            `SELECT number, title, body, state, author, labels, url, gh_updated_at, synced_at, queued_at, queue_seq, created_by_factory
+            `SELECT number, title, body, state, author, labels, label_colors, url, gh_updated_at, synced_at, queued_at, queue_seq, created_by_factory
              FROM issues WHERE project_id = ? ORDER BY number`,
           )
-          .all(project.id) as (Omit<SnapshotIssue, "labels" | "created_by_factory"> & { labels: string; created_by_factory: number })[]
+          .all(project.id) as (Omit<SnapshotIssue, "labels" | "label_colors" | "created_by_factory"> & {
+          labels: string;
+          label_colors: string;
+          created_by_factory: number;
+        })[]
       ).map((i) => {
-        const issue = { ...i, labels: JSON.parse(i.labels) as string[], created_by_factory: i.created_by_factory === 1 };
+        const issue = {
+          ...i,
+          labels: JSON.parse(i.labels) as string[],
+          label_colors: JSON.parse(i.label_colors) as Record<string, string>,
+          created_by_factory: i.created_by_factory === 1,
+        };
         if (issue.queued_at === null || issue.state !== "open" || !busy.has(issue.number)) return issue;
         unqueued.push(issue.number);
         return { ...issue, queued_at: null, queue_seq: null };
@@ -300,7 +309,7 @@ function mergeRuns(store: Store, project: Project, snapshot: Snapshot, report: I
 /**
  * The queue and `created_by_factory` are local decisions, so they merge; the GitHub mirror fields
  * are left to `factory sync`. A file can come from anywhere, so nothing in it is trusted as is:
- * - an issue new to this store gets no title, body, author, labels or url from the file: they stay
+ * - an issue new to this store gets no title, body, author, labels, label colors or url from the file: they stay
  *   empty, and `synced_at` stays `NEVER_SYNCED`, until a fetch from GitHub fills them (a run fetches first);
  * - a `created_by_factory` marker only becomes a pending claim (`FACTORY_CLAIM_PENDING`), which the
  *   next fetch from GitHub keeps only if the factory's own login opened the issue.

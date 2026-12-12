@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { factoryConfigSchema, isTerminal } from "@factory/shared";
-import { findRepoRoot, readStopRequest, Store, takeUpgradeLock, upgradeLockPath, workersDir, type DriveFn, type DriveOutcome, type ProjectContext, type StopRequest } from "@factory/core";
+import { findRepoRoot, mainCheckout, readStopRequest, Store, takeUpgradeLock, upgradeLockPath, workersDir, type DriveFn, type DriveOutcome, type ProjectContext, type StopRequest } from "@factory/core";
 import { git } from "../../../../packages/core/test/helpers.js";
 import { CliError } from "../context.js";
 import { parseMaxRuns, refuseRunningOnAnyProject, runStop, runWork, type WorkDeps } from "./work.js";
@@ -24,7 +24,7 @@ function setup(outcomes: DriveOutcome[], issues = [12], names = ["shop"]) {
     const store = new Store(":memory:");
     const row = store.upsertProject({ name, repo_path: repo(), github_repo: `acme/${name}` });
     for (const number of issues) {
-      store.upsertIssue(row.id, { number, title: `Add thing ${number}`, body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+      store.upsertIssue(row.id, { number, title: `Add thing ${number}`, body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
       store.setQueued(row.id, number, true);
     }
     const ctx: ProjectContext = { root: row.repo_path, config: factoryConfigSchema.parse({ version: 1 }), store, project: row };
@@ -195,8 +195,10 @@ describe("runWork", () => {
   it("refuses to work on the project that contains this copy of the factory", async () => {
     const { deps } = setup([]);
     const here = findRepoRoot(process.cwd())!;
+    // The project list holds the main checkout, which is not `here` when the tests run in a worktree.
+    const project = mainCheckout(here)!;
 
-    await expect(runWork({}, { ...deps, cwd: here, projects: () => [{ path: here, name: "self", added_at: "t" }] })).rejects.toThrow(/inside the repository it would change/);
+    await expect(runWork({}, { ...deps, cwd: here, projects: () => [{ path: project, name: "self", added_at: "t" }] })).rejects.toThrow(/inside the repository it would change/);
   }, 30_000);
 
   it("refuses to work on a project that contains this copy of the factory, registered while it runs", async () => {

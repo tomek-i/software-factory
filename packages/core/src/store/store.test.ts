@@ -152,6 +152,7 @@ describe("Store issues created by the factory", () => {
     state: "open" as const,
     author: "alice",
     labels: [],
+    label_colors: {},
     url: "https://github.com/o/r/issues/7",
     gh_updated_at: "2026-01-01T00:00:00Z",
   });
@@ -188,6 +189,28 @@ describe("Store issues created by the factory", () => {
 
     const reopened = new Store(path);
     expect(reopened.getIssue(project.id, 7)).toMatchObject({ title: "old", created_by_factory: false });
+    reopened.close();
+  });
+});
+
+describe("Store label colors", () => {
+  it("adds the column to an existing database, with no colors for its issues", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "factory-db-")), "factory.db");
+    const store = new Store(path);
+    const project = store.upsertProject({ name: "a", repo_path: "/a" });
+    const issue = { number: 7, title: "old", body: "", state: "open" as const, author: "alice", labels: ["bug"], label_colors: { bug: "d73a4a" }, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" };
+    store.upsertIssue(project.id, issue);
+    expect(store.getIssue(project.id, 7)!.label_colors).toEqual({ bug: "d73a4a" });
+    store.close();
+    // Undo the migration, as if this database was made before it.
+    const version = MIGRATIONS.findIndex((sql) => sql.includes("ADD COLUMN label_colors")) + 1;
+    const db = new Database(path);
+    db.exec("ALTER TABLE issues DROP COLUMN label_colors");
+    db.prepare("DELETE FROM schema_migrations WHERE version = ?").run(version);
+    db.close();
+
+    const reopened = new Store(path);
+    expect(reopened.getIssue(project.id, 7)).toMatchObject({ title: "old", labels: ["bug"], label_colors: {} });
     reopened.close();
   });
 });
