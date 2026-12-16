@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { setup, TRIAGE } from "../../test/driver-setup.js";
 import { loadConfig } from "../config/load.js";
 import { FactoryEvents, type FactoryEvent } from "../events.js";
+import { dismissAlert } from "./checks.js";
 import { reconcileRuns } from "./reconcile.js";
-import { approveRun, cancelRun, driveIssue, rejectRun, type ServiceContext } from "./runs.js";
+import { answerRun, approveRun, cancelRun, driveIssue, rejectRun, resumeRun, type ServiceContext } from "./runs.js";
 
 const HUMAN_TRIAGE = "version: 1\nchecks:\n  - name: feature\n    run: node check.js\ntrust:\n  authors: [alice]\ngates:\n  triage: human\n";
 const LABELS_ON = `${HUMAN_TRIAGE}github:\n  status_labels: true\n  label_prefix: fx\n`;
@@ -61,6 +62,44 @@ describe("status labels", () => {
 
     cancelRun(s.ctx, run.id, "changed my mind", { github: s.github });
     expect(s.labelEdits.at(-1)).toEqual({ number: 12, add: [], remove: ALL });
+  });
+
+  it("labels the retriage of a run waiting for its author, and each other human action", async () => {
+    const s = context(LABELS_ON);
+    const waiting = s.store.createRun({ project_id: s.project.id, title: "t", issue_number: 12 });
+    s.store.writeState(waiting.id, "needs_info");
+
+    // Labelled as it is when the drive picks it up, then triage again, then the triage gate.
+    const { run } = await drive(s);
+    expect(run.id).toBe(waiting.id);
+    expect(s.labelEdits[0]).toEqual(labelsFor("needs-info"));
+    expect(s.labelEdits[1]).toEqual(labelsFor("in-progress"));
+    expect(s.labelEdits.at(-1)).toEqual(labelsFor("needs-human"));
+
+    rejectRun(s.ctx, run.id, { message: "not now" }, { github: s.github });
+    expect(s.labelEdits.at(-1)).toEqual({ number: 12, add: [], remove: ALL });
+
+    // Answered from the web: back to triage.
+    const asked = s.store.createRun({ project_id: s.project.id, title: "t", issue_number: 12 });
+    s.store.writeState(asked.id, "needs_info");
+    answerRun(s.ctx, asked.id, {}, { github: s.github });
+    expect(s.labelEdits.at(-1)).toEqual(labelsFor("in-progress"));
+
+    // Escalated by the build stage, then sent back to it.
+    s.store.writeState(asked.id, "needs_human", { parked_from: "build" });
+    s.labelEdits.length = 0;
+    resumeRun(s.ctx, asked.id, { to: "build", message: "try again" }, { github: s.github });
+    expect(s.labelEdits).toEqual([labelsFor("in-progress")]);
+
+    // Parked on a failed CodeQL check, back to merge once its alert is dismissed.
+    s.store.writeState(asked.id, "needs_human", { parked_from: "merge", pr_number: 7 });
+    const alert = { number: 26, rule: "js/x", description: "x", severity: "high", tool: "CodeQL", url: "u" };
+    s.pr.alerts = [alert];
+    s.pr.checks = [[{ name: "CodeQL", bucket: "fail" }]];
+    s.pr.checksWhenClear = [{ name: "CodeQL", bucket: "pass" }];
+    s.labelEdits.length = 0;
+    expect(dismissAlert(s.ctx, asked.id, { alert: 26, reason: "false positive", comment: "fine" }, { github: s.github }).continued).toBe(true);
+    expect(s.labelEdits).toEqual([labelsFor("in-progress")]);
   });
 
   it("removes the labels of a run reconcile finished", () => {

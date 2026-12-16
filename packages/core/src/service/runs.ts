@@ -296,8 +296,9 @@ export function resumeRun(
  * comments, so an answer given here is added to the body under `## Answers` first. The body is
  * fetched from GitHub just before, so an edit the author made since the last sync is kept; one saved
  * in the seconds between that fetch and the edit is lost, as GitHub has no conditional edit. If
- * GitHub refuses the edit this throws, and the run keeps waiting. Nothing after the edit asks
- * GitHub, so a failure can't leave the answer added while the run still waits for it.
+ * GitHub refuses the edit this throws, and the run keeps waiting. After the edit GitHub is only
+ * asked to set the status labels, which never throws (see labelRun), so a failure can't leave the
+ * answer added while the run still waits for it.
  */
 export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: string }, deps: ServiceDeps = {}): { run: Run } & LabelWarning {
   const { store, project } = ctx;
