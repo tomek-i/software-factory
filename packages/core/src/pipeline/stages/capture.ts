@@ -123,6 +123,7 @@ async function capturePlan(ctx: StageContext, run: Run, worktree: Worktree, roun
         runDir: dir,
         workDir: worktree.path,
         outputFile,
+        runSoFar: ctx.runSoFar(run, "capture"),
         issue: ctx.issueText(issue),
         trusted: isTrustedIssue(ctx.deps.config, issue),
         lessons: ctx.lessons(),

@@ -52,10 +52,8 @@ export function findRun(store: Store, project: Project, ref: string): Run {
   throw new ServiceError(matches.length ? `"${ref}" matches several runs; use more of the id.` : `No run "${ref}". See \`factory status\`.`);
 }
 
-/** What the agents of a run have cost so far, in USD. */
-export function runCost(store: Store, runId: string): number {
-  return store.listAgentRuns(runId).reduce((sum, a) => sum + (a.cost_usd ?? 0), 0);
-}
+// The agents' turns tell themselves the same total (pipeline/run-so-far.ts), so it lives next to them.
+export { runCost } from "../pipeline/run-so-far.js";
 
 /**
  * The config from the default branch, as a run uses it. A human's decision at a gate is applied

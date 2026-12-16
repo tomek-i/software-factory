@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { parseThreadAnswers, type ParsedVerdict, type ThreadOutcome } from "@factory/shared";
-import { permissionProfile, rolePrompt, writeRoleFiles } from "../agents/prompts.js";
+import { permissionProfile, rolePrompt, runSoFarSection, writeRoleFiles, type RunSoFar } from "../agents/prompts.js";
 import { runTurn, type TurnResult } from "../agents/turn.js";
 import { gitEvidence, snapshot, type Worktree } from "../git/worktrees.js";
 import type { ReviewThread } from "../github/port.js";
@@ -230,7 +230,7 @@ async function threadsTurn(ctx: StageContext, run: Run, worktree: Worktree, pr: 
       ...files,
       addDirs: [dir],
       resumeSessionId: ctx.deps.store.latestSession(run.id, "builder"),
-      prompt: threadsPrompt(pr, threads, outputFile),
+      prompt: threadsPrompt(pr, threads, outputFile, ctx.runSoFar(run, "threads")),
     },
     validate: (verdict) => {
       const problems = threadAnswerProblems(verdict, ids);
@@ -254,7 +254,7 @@ async function threadsTurn(ctx: StageContext, run: Run, worktree: Worktree, pr: 
  * What the builder is told. The notes came from the factory's reviewers, but they quote code and
  * issue text anyone could have written, so they are framed as data between nonce markers.
  */
-export function threadsPrompt(pr: number, threads: ReviewThread[], outputFile: string, nonce = randomBytes(6).toString("hex")): string {
+export function threadsPrompt(pr: number, threads: ReviewThread[], outputFile: string, runSoFar?: RunSoFar, nonce = randomBytes(6).toString("hex")): string {
   const begin = `<<<NOTES ${nonce}>>>`;
   const end = `<<<END NOTES ${nonce}>>>`;
   const clean = (s: string) => s.replace(/<<<\s*(END\s+)?NOTES\b[^>]*>>>/gi, "[marker removed]");
@@ -288,6 +288,7 @@ export function threadsPrompt(pr: number, threads: ReviewThread[], outputFile: s
     'followed by one ```json array with an object per thread: `{ "id": "<thread id>", "outcome": "fixed" | "declined" | "deferred", "reason": "<one line>", "title": "<follow-up issue title, deferred only>", "commit": "<earlier fixing commit, optional>" }`.',
     "If you cannot answer them, write `STATUS: BLOCKED`, `COMMIT: none` and a `## Blocker` section saying why.",
     "",
+    ...(runSoFar ? ["## Run so far", runSoFarSection(runSoFar), ""] : []),
     `Output file: \`${outputFile}\``,
     "",
   ].join("\n");

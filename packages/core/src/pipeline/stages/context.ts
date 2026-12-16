@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isTrustedIssue, parseVerdict, REVIEW_LENSES, resolveModel, type AgentRole, type FactoryConfig, type Gate, type GateMode, type ParsedVerdict, type ReviewLens, type RunState, type VerdictKind } from "@factory/shared";
-import type { IssueText, PromptRole } from "../../agents/prompts.js";
+import type { IssueText, PromptRole, RunSoFar } from "../../agents/prompts.js";
 import type { AgentRunner } from "../../agents/runner.js";
 import type { TurnResult } from "../../agents/turn.js";
 import { playwrightCapture, type CapturePort } from "../../capture/capture.js";
@@ -15,6 +15,7 @@ import { runCommand, type CommandRunner } from "../../util/exec.js";
 import { diffHardRuleHits, freshBase } from "../hard-rules.js";
 import { acceptanceChecklist, readAcceptanceRecord } from "../acceptance.js";
 import { latestSpecRound, prBody, readValid, refined, runDirOf, specFile } from "../shared.js";
+import { runSoFar, type RunSoFarTurn } from "../run-so-far.js";
 import { RunMachine, TransitionError, type Evidence } from "../transitions.js";
 
 export interface DriverDeps {
@@ -198,6 +199,11 @@ export class StageContext {
     const issue = this.issueOf(run);
     const scope = [issue.title, issue.body, ...this.triageScope(this.runDir(run)).map((s) => s.body), ...this.acceptedSpec(run).map((s) => s.body)].join("\n");
     return diffHardRuleHits({ cwd: worktree.path, defaultBranch: this.defaultBranch, config: this.deps.config, scope, head, base: this.freshBase(worktree, head), run: this.exec });
+  }
+
+  /** The run's cost and round so far for a turn about to start, from the store (see `runSoFar`). */
+  runSoFar(run: Run, turn: RunSoFarTurn): RunSoFar {
+    return runSoFar(this.deps.store, this.deps.config, run.id, turn);
   }
 
   /** The risk triage gave this run, once triage has run. */

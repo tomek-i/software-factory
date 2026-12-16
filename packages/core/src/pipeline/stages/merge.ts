@@ -456,6 +456,7 @@ async function approverTurn(ctx: StageContext, run: Run, worktree: Worktree, hea
         runDir: dir,
         workDir: worktree.path,
         outputFile,
+        runSoFar: ctx.runSoFar(run, "approver"),
         issue: ctx.issueText(issue),
         trusted: isTrustedIssue(ctx.deps.config, issue),
         lessons: ctx.lessons(),

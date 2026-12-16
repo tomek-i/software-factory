@@ -260,6 +260,32 @@ export function issueBlock(issue: IssueText, trusted: boolean, nonce = randomByt
   ].join("\n");
 }
 
+/** What a run has cost and where it is in its loops, from the store (`runSoFar` in `pipeline/run-so-far.ts`). */
+export interface RunSoFar {
+  /** The agent turns before this one, in USD. */
+  costUsd: number;
+  /** One sentence on the round and the loops that matter to the role; none when no loop does. */
+  round?: string;
+  /** The run's budget in USD, when one is set. */
+  budgetUsd?: number;
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/** The body of the "Run so far" section. */
+export function runSoFarSection(input: RunSoFar): string {
+  const lines = [`This run has cost ${usd(input.costUsd)} so far.`];
+  if (input.round) lines.push(input.round);
+  if (input.budgetUsd !== undefined) {
+    const left = input.budgetUsd - input.costUsd;
+    // Rounded first, so a few hundredths of a cent over never reads as "$0.00 over".
+    lines.push(
+      Math.round(left * 100) >= 0 ? `${usd(left)} left of a ${usd(input.budgetUsd)} budget.` : `${usd(-left)} over a ${usd(input.budgetUsd)} budget.`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export interface TaskInput {
   role: PromptRole;
   /** A reviewer's lens. */
@@ -277,6 +303,8 @@ export interface TaskInput {
   portBase?: number | null;
   /** Commands the quality gate will run. */
   checks?: { name: string; run: string }[];
+  /** The run's cost and round so far, from the store. */
+  runSoFar?: RunSoFar;
   /** Extra material, e.g. the approved triage scope. */
   sections?: { title: string; body: string }[];
   /** What to do in this turn, after the context. */
@@ -299,6 +327,7 @@ export function renderTask(input: TaskInput): string {
   if (input.checks?.length) {
     parts.push("", "## Checks the quality gate runs", ...input.checks.map((c) => `- ${c.name}: \`${c.run}\``));
   }
+  if (input.runSoFar) parts.push("", "## Run so far", runSoFarSection(input.runSoFar));
   const lessons = input.lessons?.trim();
   if (lessons) parts.push("", "## Lessons from earlier runs", lessons);
   parts.push("", "## Issue", issueBlock(input.issue, input.trusted));
