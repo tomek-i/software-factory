@@ -15,3 +15,12 @@ export function CheckSlotBadge({ since }: { since: string }) {
     </Badge>
   );
 }
+
+/** Paused by a person (Pause, or `factory pause`): unlike the usage-limit pause, it waits for them to continue it. */
+export function PausedBadge({ since }: { since: string }) {
+  return (
+    <Badge className="bg-muted text-muted-foreground" title={`Paused since ${since}`}>
+      paused by you ({ago(since)})
+    </Badge>
+  );
+}

@@ -5,8 +5,9 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { AuthorActions } from "../components/AuthorActions";
 import { Leftover } from "../components/Cleanup";
 import { OpenFeedback } from "../components/OpenFeedback";
+import { PauseRun } from "../components/PauseRun";
 import { RunActions } from "../components/RunActions";
-import { CheckSlotBadge, StateBadge } from "../components/StateBadge";
+import { CheckSlotBadge, PausedBadge, StateBadge } from "../components/StateBadge";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader } from "../components/ui/card";
@@ -169,6 +170,7 @@ function RunPage({ project, id }: { project: string; id: string }) {
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <StateBadge state={run.state} />
+              {run.pausedAt && <PausedBadge since={run.pausedAt} />}
               {run.checkSlot && <CheckSlotBadge since={run.checkSlot.since} />}
               <code className="font-mono">{run.id}</code>
               <span>{run.projectName}</span>
@@ -215,6 +217,12 @@ function RunPage({ project, id }: { project: string; id: string }) {
                 </div>
               )}
               <OpenFeedback run={run} />
+              {run.pausedAt && (
+                <p className="text-sm text-muted-foreground" role="note">
+                  You paused this run: no worker continues it until you do. Its worktree, branch and PR are kept.
+                </p>
+              )}
+              <PauseRun run={run} onDone={(text) => setDone({ text, at: `${run.state}/${run.waitingGate ?? ""}` })} />
               <RunActions key={`${run.state}/${run.waitingGate ?? ""}`} run={run} onDone={(text) => setDone({ text, at: `${run.state}/${run.waitingGate ?? ""}` })} />
               <AuthorActions key={`author/${run.state}`} run={run} onDone={(text) => setDone({ text, at: `${run.state}/${run.waitingGate ?? ""}` })} />
               {/* Outside RunActions, which goes away once the run is no longer waiting for you. */}

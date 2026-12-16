@@ -17,6 +17,8 @@ import {
   ghPort,
   GithubError,
   heldStartLimit,
+  isPaused,
+  pauseRun,
   reconcileAndSweep,
   redactPaths,
   rejectRun,
@@ -31,6 +33,7 @@ import {
   sendBackTargets,
   ServiceError,
   syncIssues,
+  unpauseRun,
   waitingOn,
   waitingToStart,
   type CodeScanningAlert,
@@ -125,6 +128,8 @@ export interface RunRow {
   issueClosed?: { pr: number };
   /** At the quality gate, waiting for a check slot: every one on the machine is taken. */
   checkSlot?: { since: string };
+  /** When a person paused it (`factory pause`, or Pause here); no worker drives it until it is continued. */
+  pausedAt?: string;
 }
 
 /** The required checks that failed on a run's PR, for the page that lets a human act on them. */
@@ -230,6 +235,7 @@ function rowOf(key: string, ctx: ProjectContext, run: Run, now: string): RunRow 
     ...(waiting.failure ? { failure: redactFailure(waiting.failure, redact) } : {}),
     ...(waiting.issueClosed ? { issueClosed: waiting.issueClosed } : {}),
     ...(waiting.checkSlot ? { checkSlot: waiting.checkSlot } : {}),
+    ...(isPaused(run) ? { pausedAt: run.paused_at! } : {}),
   };
 }
 
@@ -479,11 +485,12 @@ export function createServer(options: ServerOptions): FastifyInstance {
   });
 
   type RunAction = { Params: { key: string; id: string }; Body: unknown };
-  const runAction = (name: string, act: (ctx: ProjectContext, run: Run, body: unknown) => object) =>
+  // `shown: false` for an action that means the same whatever stage the run has moved to since (pause, continue).
+  const runAction = (name: string, act: (ctx: ProjectContext, run: Run, body: unknown) => object, { shown = true } = {}) =>
     app.post<RunAction>(`/api/projects/:key/runs/:id/${name}`, async (req) => {
       const ctx = projects.byKey(req.params.key);
       const run = runOf(ctx, req.params.id);
-      expectShown(run, req.body);
+      if (shown) expectShown(run, req.body);
       const result = act(ctx, run, req.body);
       changed(req.params.key);
       return result;
@@ -528,6 +535,25 @@ export function createServer(options: ServerOptions): FastifyInstance {
     const cancelled = cancelRun(ctx, run.id, text(body, "message")?.trim() || "cancelled from the web", { run: options.run, github: options.github?.(ctx.project) });
     return { run: cancelled.run, stopped: cancelled.stopped, media: cancelled.media, cleaned: cancelled.cleaned, ...(cancelled.closedPr !== undefined ? { closedPr: cancelled.closedPr } : {}) };
   });
+
+  // The worker driving it sees the mark within seconds and stops its agent or checks; the run stays where it is.
+  runAction(
+    "pause",
+    (ctx, run) => {
+      const paused = pauseRun(ctx, run.id);
+      return { run: paused.run, already: paused.already, driven: paused.driven };
+    },
+    { shown: false },
+  );
+  // Continue: the scheduler takes the run up again at its next look, from the stage it was paused in.
+  runAction(
+    "unpause",
+    (ctx, run) => {
+      const unpaused = unpauseRun(ctx, run.id);
+      return { run: unpaused.run, wasPaused: unpaused.wasPaused, continuation: unpaused.next };
+    },
+    { shown: false },
+  );
 
   // The same protections as the automatic cleanup: work that would be lost is kept, with the reason.
   runAction("cleanup", (ctx, run) => ({ lines: cleanupRunNow(ctx, run.id, options.run).map(projectRedactor(ctx)) }));

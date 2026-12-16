@@ -14,7 +14,7 @@ import { runLessons, runLessonsApprove, runLessonsReject } from "./commands/less
 import { runLogin } from "./commands/login.js";
 import { runNew, type NewOptions } from "./commands/new.js";
 import { runProjects, runProjectsRemove } from "./commands/projects.js";
-import { runApprove, runCancel, runLogs, runReject, runResume, runRun, runStatus } from "./commands/runs.js";
+import { runApprove, runCancel, runLogs, runPause, runReject, runResume, runRun, runStatus, runUnpause } from "./commands/runs.js";
 import { parsePort, runServe } from "./commands/serve.js";
 import { runShow } from "./commands/show.js";
 import { runExport, runImport } from "./commands/snapshot.js";
@@ -384,6 +384,22 @@ export function buildProgram(): Command {
     .option("-m, --message <text>", "why (stored with the decision)")
     .action((ref: string, options: { message?: string }) => {
       console.log(runCancel(process.cwd(), ref, options));
+    });
+
+  program
+    .command("pause")
+    .description("stop driving a run and keep it where it is; no worker continues it until `factory unpause`")
+    .argument("<run>", "run id, id prefix, or issue number")
+    .action((ref: string) => {
+      console.log(runPause(process.cwd(), ref));
+    });
+
+  program
+    .command("unpause")
+    .description("let `factory work` and `factory serve` continue a paused run from where it stopped")
+    .argument("<run>", "run id, id prefix, or issue number")
+    .action((ref: string) => {
+      console.log(runUnpause(process.cwd(), ref));
     });
 
   program

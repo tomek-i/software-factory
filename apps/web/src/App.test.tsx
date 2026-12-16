@@ -840,6 +840,60 @@ describe("run details", () => {
     expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("");
   });
 
+  it("pauses a working run from its details and shows it paused, then continues it", async () => {
+    server.runs = [runRow({ state: "build", waitingGate: null, reason: "triage approved", held: true })];
+    server.answers.set("/pause", { already: false, driven: true });
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    renderAt("/runs/p1/run-1");
+    const user = userEvent.setup();
+
+    // The server marks it as the pause goes through.
+    await screen.findByRole("heading", { name: /#12/ });
+    server.runs = [runRow({ state: "build", waitingGate: null, reason: "triage approved", pausedAt: new Date().toISOString() })];
+    await user.click(screen.getByRole("button", { name: "Pause run run-1" }));
+
+    // No state to compare: a pause means the same whatever stage the run moved to.
+    await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/pause", body: {} }]));
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("Paused. Its agent or checks stop within a few seconds; the run stays where it is."),
+    );
+    expect(await screen.findByText(/paused by you/)).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toMatch(/You paused this run/);
+
+    server.runs = [runRow({ state: "build", waitingGate: null, reason: "triage approved" })];
+    await user.click(screen.getByRole("button", { name: "Continue run run-1" }));
+
+    await waitFor(() => expect(server.posts.at(-1)).toEqual({ path: "/api/projects/p1/runs/run-1/unpause", body: {} }));
+    await waitFor(() => expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("Continued. The worker takes it up again from build shortly."));
+    await waitFor(() => expect(screen.queryByText(/paused by you/)).toBeNull());
+  });
+
+  it("marks paused runs in the Runs list, pauses and continues from there, and offers nothing for a finished run", async () => {
+    server.runs = [
+      runRow({ state: "gate", waitingGate: null, pausedAt: new Date().toISOString() }),
+      runRow({ id: "run-2", issue: 13, state: "review", waitingGate: null }),
+      runRow({ id: "run-3", issue: 14, state: "done", waitingGate: null }),
+    ];
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    renderAt("/runs");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/paused by you/)).toBeTruthy();
+    expect(screen.getAllByText(/paused by you/)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Pause run run-3" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue run run-3" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Continue run run-1" }));
+    await user.click(screen.getByRole("button", { name: "Pause run run-2" }));
+
+    await waitFor(() =>
+      expect(server.posts).toEqual([
+        { path: "/api/projects/p1/runs/run-1/unpause", body: {} },
+        { path: "/api/projects/p1/runs/run-2/pause", body: {} },
+      ]),
+    );
+  });
+
   it("says it is loading, encodes the project in the URL, and does not offer to open a binary file", async () => {
     server.runs = [runRow({ project: "p 1" })];
     server.files = { "triage.md": "x", "shot.png": "" };

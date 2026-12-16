@@ -66,9 +66,10 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
   - a run interrupted with Ctrl+C or `factory stop --now`;
   - a run stopped by the usage limit.
 - A run started with `--unsafe` is left for you to continue with `factory run`.
+- A paused run is left alone until it is unpaused (see [Pausing a run](#pausing-a-run)).
 - Runs waiting for you (`needs_human`) or for the issue's author (`needs_info`) are never picked up.
 - The worker never sends a `needs_info` run back to triage.
-- To keep the worker off a run, unqueue its issue or cancel the run.
+- To keep the worker off a run, pause it, unqueue its issue or cancel the run.
 - Each issue is fetched from GitHub just before its run starts or continues, and work on one closed there stops.
 - An issue starts once per time it is queued.
   After its run failed, was rejected or cancelled, the worker leaves it alone.
@@ -106,6 +107,25 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - Ctrl+C in the worker's terminal interrupts its runs like `factory stop --now` and exits.
 - A running worker keeps a file in `workers/` in the same folder, so `factory upgrade` knows not to replace the factory under it.
 - While `factory upgrade` checks and installs, it holds an `upgrading.json` there, and a worker refuses to start.
+
+### Pausing a run
+
+`factory pause <run>` stops one run and keeps it; `factory stop --now` stops every run of a worker and the worker itself.
+
+- The worker driving the run sees the pause within a few seconds, from any terminal or from the web app.
+- It kills the run's agent or the quality gate's check, with every process they started (`taskkill /T` on Windows).
+- The run stays in the stage it was in: no round is lost, no loop counter goes up, and no failure is recorded.
+  The killed agent is recorded as `cancelled`, not as an error.
+- Its worktree, branch and PR are left as they are.
+- The worker gives the run back and goes on with its other runs; `factory serve` keeps serving.
+- Paused is a mark next to the run's state, not a state: `factory status` shows `build (paused)`, `factory show` says since when.
+- No worker continues a paused run, even after a restart, until it is unpaused.
+- `factory unpause <run>` clears the mark; the worker continues the run from the stage it was paused in at its next look.
+- `factory run <issue>` also continues a paused run, in that terminal: asking to run it is the word to continue.
+- A run waiting for you or for the issue's author can be paused too; only the mark is set.
+  Approving, resuming or answering it keeps it paused: `factory approve` and `factory resume` then say so instead of driving it.
+- Pausing a run that is already paused changes nothing; pausing a finished run is refused.
+- This pause is yours; the worker's own pause on the [usage limit](#the-usage-limit) is unrelated and lifts by itself.
 
 ## When a run stops for you
 

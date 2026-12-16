@@ -106,6 +106,8 @@ export type DriveNotice =
   | { type: "no_checks" }
   /** `unsafe` was asked for, but the run already existed without it. */
   | { type: "unsafe_ignored"; runId: string }
+  /** The run was paused; asking to run its issue is the human's word to continue it, so the mark was cleared. */
+  | { type: "unpaused"; runId: string }
   /**
    * The run is about to be driven. `stop` kills its running agents and gives the lease back, so
    * the run can be continued right away (e.g. on Ctrl+C); it is only valid until driveIssue returns.
@@ -172,9 +174,17 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
     if (!(STAGES as readonly string[]).includes(picked.state)) {
       return { outcome: { kind: "stopped", state: picked.state, reason: `the run is ${picked.state} now, not in a working stage` }, run: picked };
     }
+    // Paused since it was picked: only a person continues it.
+    if (picked.paused_at !== null) return { outcome: { kind: "stopped", state: picked.state, reason: "the run is paused", paused: true }, run: picked };
     run = picked;
   } else {
     run = driver.startRun(number, { unsafe: options.unsafe });
+    // A person asked to run this issue: that continues its paused run.
+    if (run.paused_at !== null) {
+      store.setPaused(run.id, false);
+      run = store.getRun(run.id)!;
+      deps.onNotice?.({ type: "unpaused", runId: run.id });
+    }
   }
   if (options.unsafe && !run.unsafe) deps.onNotice?.({ type: "unsafe_ignored", runId: run.id });
   // Running an issue that was waiting for its author means "they answered": triage it again.
@@ -207,14 +217,64 @@ export function releaseRun(store: Store, runId: string, owner: string): void {
 
 /**
  * Whether a run a human just sent on to `to` can be driven further now: not when it ended or has
- * no issue, and not when its issue is no longer queued. Not re-queued here: the issue may have
- * been unqueued on purpose, or closed on GitHub since. A run started with --unsafe is never carried
- * on by the worker (`unsafe`): someone watching drives it with `factory run`.
+ * no issue, not while it is paused, and not when its issue is no longer queued. Not re-queued here:
+ * the issue may have been unqueued on purpose, or closed on GitHub since. A run started with
+ * --unsafe is never carried on by the worker (`unsafe`): someone watching drives it with `factory run`.
  */
-export function continuation(store: Store, project: Project, run: Run, to: RunState): "ended" | "not_queued" | "unsafe" | "ready" {
+export function continuation(store: Store, project: Project, run: Run, to: RunState): "ended" | "paused" | "not_queued" | "unsafe" | "ready" {
   if (isTerminal(to) || run.issue_number === null) return "ended";
+  if (run.paused_at !== null) return "paused";
   if (!store.getIssue(project.id, run.issue_number)?.queued_at) return "not_queued";
   return run.unsafe ? "unsafe" : "ready";
+}
+
+/** Whether the run is paused (`factory pause`). A run that ended since is not: the mark means nothing there. */
+export function isPaused(run: Pick<Run, "paused_at" | "state">): boolean {
+  return run.paused_at !== null && !isTerminal(run.state);
+}
+
+export interface Paused {
+  /** The run as it is now. */
+  run: Run;
+  /** It was paused already: nothing changed. */
+  already: boolean;
+  /** A worker holds it: its agent or checks are stopped within seconds, by that worker. */
+  driven: boolean;
+}
+
+/**
+ * Pause a run: no worker drives it until it is unpaused, and the one driving it now stops it within
+ * seconds (its watch sees the mark, kills the running agent or check with its process tree, and
+ * gives the lease back). The run keeps its state, rounds, worktree, branch and PR. Pausing a run
+ * that waits for a human, or is paused already, only sets the mark; a finished run is refused.
+ */
+export function pauseRun(ctx: ServiceContext, ref: string): Paused {
+  const { store, project } = ctx;
+  const target = findRun(store, project, ref);
+  // Checked and set together, so a run that ends meanwhile is never marked.
+  const ended = store.transaction(() => {
+    const current = store.getRun(target.id)!;
+    if (isTerminal(current.state)) return current.state;
+    store.setPaused(current.id, true);
+    return undefined;
+  });
+  if (ended) throw new ServiceError(`Run ${target.id} has ended (it is ${ended}); there is nothing to pause.`);
+  const run = store.getRun(target.id)!;
+  const driven = run.lease_expires_at !== null && run.lease_expires_at > new Date().toISOString();
+  return { run, already: target.paused_at !== null, driven };
+}
+
+/**
+ * Clear a run's pause mark: a worker (`factory work`, `factory serve`) continues it from the stage it
+ * was paused in, as it continues any stopped run; a run waiting for a human keeps waiting. `next` says
+ * whether a worker can take it (see continuation). Unpausing a run that is not paused changes nothing.
+ */
+export function unpauseRun(ctx: ServiceContext, ref: string): { run: Run; wasPaused: boolean; next: ReturnType<typeof continuation> } {
+  const { store, project } = ctx;
+  const target = findRun(store, project, ref);
+  store.setPaused(target.id, false);
+  const run = store.getRun(target.id)!;
+  return { run, wasPaused: target.paused_at !== null, next: continuation(store, project, run, run.state) };
 }
 
 export interface Approved {

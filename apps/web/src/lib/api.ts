@@ -72,6 +72,8 @@ export interface RunRow {
   issueClosed?: { pr: number };
   /** At the quality gate, waiting for a check slot: every one on the machine is taken. */
   checkSlot?: { since: string };
+  /** When a person paused it; no worker drives it until it is continued. */
+  pausedAt?: string;
 }
 
 /** One thing that failed. Written from agent output or GitHub: show it as text only. */
@@ -161,9 +163,9 @@ export interface RunDetail {
 
 /**
  * What becomes of a run once it can go on: the worker continues it, or would once its issue is
- * queued; one started with --unsafe only `factory run` continues.
+ * queued; one started with --unsafe only `factory run` continues, and a paused one waits to be continued.
  */
-export type Continuation = "ready" | "not_queued" | "unsafe" | "ended";
+export type Continuation = "ready" | "paused" | "not_queued" | "unsafe" | "ended";
 
 /** What a cleanup removed and kept (`lines`), and the runs it left alone with why. */
 export interface CleanupResult {
@@ -431,6 +433,9 @@ export const api = {
   dismiss: (run: RunRow, alert: number, reason: DismissReason, comment: string) =>
     request<Dismissed>("POST", runPath(run, "dismiss"), { ...shown(run), alert, reason, comment }),
   cancel: (run: RunRow, message?: string) => request<object>("POST", runPath(run, "cancel"), { ...shown(run), message }),
+  // Not tied to what the page showed: pausing or continuing means the same in whatever stage the run is now.
+  pause: (run: Pick<RunRow, "project" | "id">) => request<{ already: boolean; driven: boolean }>("POST", runPath(run, "pause")),
+  unpause: (run: Pick<RunRow, "project" | "id">) => request<{ wasPaused: boolean; continuation: Continuation }>("POST", runPath(run, "unpause")),
   answer: (run: RunRow, answer?: string) => request<{ continuation: Continuation }>("POST", runPath(run, "answer"), { ...shown(run), answer }),
   cleanupRun: (run: RunRow) => request<{ lines: string[] }>("POST", runPath(run, "cleanup"), shown(run)),
   cleanup: (project: string, now: boolean) => request<CleanupResult>("POST", `/api/projects/${project}/cleanup`, { now }),

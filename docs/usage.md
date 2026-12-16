@@ -186,6 +186,7 @@ factory lessons reject 5 -m "why"   # never apply this lesson; -m is optional
 - `<run>` is a run id, a unique prefix of one, or an issue number for that issue's latest run (see [Naming a run](runs.md#naming-a-run)).
 - `--unsafe` on `factory run` lifts the [hard rules](pipeline.md#hard-rules) for that run only.
 - `factory status --all` finishes runs merged on GitHub first, and notes lessons waiting for you.
+- `factory status` marks a paused run `(paused)` after its state; `factory show` says since when.
 - `factory show <run> <file>` takes triage, refine and critic (latest spec round), build, checks or capture (latest round), approval, learn, or a path in the run folder.
 - After `factory dismiss`, the run goes back to the merge stage once the check passes.
 - What `factory cancel` leaves behind and how to remove it: [Cleaning up finished runs](runs.md#cleaning-up-finished-runs).
@@ -201,11 +202,15 @@ factory work               # work through this project's queue until stopped; --
 factory work --all         # work through every registered project's queue
 factory stop               # tell running workers to start nothing new, finish their runs and exit
 factory stop --now         # tell them to interrupt their runs and exit; the runs can be continued later
+factory pause <run>        # stop one run and keep it where it is; the worker and its other runs carry on
+factory unpause <run>      # let the worker continue a paused run from where it stopped
 ```
 
 - `factory work` works only on the project of the folder it is started in, which must be registered (`factory init`).
   `--all` works on every project in the [project list](#the-project-list).
 - `factory stop` stops every running worker, whichever projects it works on.
+- `factory pause` stops a single run instead; `factory run <issue>` also continues a paused run, in this terminal.
+  What is kept and what the worker does with it: [Pausing a run](runs.md#pausing-a-run).
 - The worker continues stopped runs first, then starts queued issues in queue order.
 - It keeps to `concurrency.max_runs`, `--max-runs` and `github.max_starts_per_day`, and pauses on the usage limit.
 - How it picks, its limits and stopping: [Working through the queue](runs.md#working-through-the-queue).
@@ -221,6 +226,7 @@ factory serve --port 4181 --max-runs 2 --no-open
 - It prints a link with a session token and opens it in your browser (`--no-open` only prints it).
 - Its screens are Inbox, Runs, Run details, Backlog and New issue.
 - From the Inbox or a run's details you can approve, reject, send a run back, dismiss a code scanning alert or cancel.
+- From the Runs list or a run's details you can pause a run and continue it.
 - The screens, the actions and how it stays private: [Web mode](web-mode.md).
 
 ## Notifications
