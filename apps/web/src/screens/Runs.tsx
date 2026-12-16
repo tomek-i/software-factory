@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { CleanupRuns } from "../components/Cleanup";
-import { CheckSlotBadge, StateBadge } from "../components/StateBadge";
+import { PauseRun } from "../components/PauseRun";
+import { CheckSlotBadge, PausedBadge, StateBadge } from "../components/StateBadge";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
@@ -46,6 +47,9 @@ export function Runs() {
                 <TableHead>Round</TableHead>
                 <TableHead className="text-right">Cost</TableHead>
                 <TableHead>Updated</TableHead>
+                <TableHead>
+                  <span className="sr-only">Pause or continue</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -57,6 +61,7 @@ export function Runs() {
                       <div className="flex items-center gap-2">
                         <StateBadge state={run.state} />
                         {run.held && <span className="size-2 animate-pulse rounded-full bg-sky-500" title="A worker is driving it" aria-label="working" />}
+                        {run.pausedAt && <PausedBadge since={run.pausedAt} />}
                         {run.checkSlot && <CheckSlotBadge since={run.checkSlot.since} />}
                       </div>
                     </TableCell>
@@ -73,6 +78,9 @@ export function Runs() {
                     <TableCell className="text-right font-mono text-xs">{money(run.cost)}</TableCell>
                     <TableCell className="text-xs text-muted-foreground" title={run.updatedAt}>
                       {ago(run.updatedAt)}
+                    </TableCell>
+                    <TableCell>
+                      <PauseRun run={run} />
                     </TableCell>
                   </TableRow>
                 );

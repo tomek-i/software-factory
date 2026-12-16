@@ -362,6 +362,40 @@ describe("runs", () => {
     });
   });
 
+  it("pauses and continues a run in whatever stage it is, shows it paused, and refuses a finished one", async () => {
+    const a = memoryProject("a");
+    a.store.upsertIssue(a.project.id, { number: 1, title: "Builds", body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+    a.store.setQueued(a.project.id, 1, true);
+    const going = a.store.createRun({ project_id: a.project.id, title: "Builds", issue_number: 1 });
+    a.store.writeState(going.id, "build");
+    const done = a.store.createRun({ project_id: a.project.id, title: "Done", issue_number: 2 });
+    a.store.writeState(done.id, "done");
+    const { app, hub } = server([a]);
+    const published: unknown[] = [];
+    hub.subscribe((p) => published.push(p.event));
+    const base = `/api/projects/${projectKey(a.root)}/runs`;
+
+    // No state to show: pausing means the same in any stage the run moved to since the page loaded.
+    const paused = await call(app, "POST", `${base}/${going.id}/pause`);
+    expect(paused.json()).toMatchObject({ run: { id: going.id, state: "build" }, already: false, driven: false });
+    expect(published).toContainEqual({ type: "changed", project: projectKey(a.root) });
+    const [row] = (await call(app, "GET", "/api/runs")).json();
+    expect(row).toMatchObject({ id: going.id, state: "build", pausedAt: a.store.getRun(going.id)!.paused_at });
+    expect((await call(app, "POST", `${base}/${going.id}/pause`)).json()).toMatchObject({ already: true });
+
+    const unpaused = await call(app, "POST", `${base}/${going.id}/unpause`);
+    expect(unpaused.json()).toMatchObject({ run: { paused_at: null }, wasPaused: true, continuation: "ready" });
+    expect((await call(app, "GET", "/api/runs")).json()[0]).not.toHaveProperty("pausedAt");
+
+    const refused = await call(app, "POST", `${base}/${done.id}/pause`);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().error).toMatch(/has ended \(it is done\)/);
+    // The same Origin and token checks as every other run action.
+    expect((await app.inject({ method: "POST", url: `${base}/${going.id}/pause`, payload: {}, headers: { host: HOST, ...AUTH, origin: "http://evil.example" } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: `${base}/${going.id}/pause`, payload: {}, headers: { host: HOST, origin: ORIGIN } })).statusCode).toBe(401);
+    expect(a.store.getRun(going.id)!.paused_at).toBeNull();
+  });
+
   it(
     "approves a waiting gate, leaving the run for the scheduler, and rejects and cancels with the service's rules",
     async () => {

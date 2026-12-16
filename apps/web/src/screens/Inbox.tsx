@@ -1,8 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Clock } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { OpenFeedback } from "../components/OpenFeedback";
+import { PauseRun } from "../components/PauseRun";
 import { RunActions } from "../components/RunActions";
+import { PausedBadge } from "../components/StateBadge";
 import { Badge } from "../components/ui/badge";
 import { Card, CardContent, CardHeader } from "../components/ui/card";
 import { api, type DraftView, type MergeGateDetails, type RunRow } from "../lib/api";
@@ -151,8 +154,11 @@ function FailedChecks({ checks }: { checks: { name: string; link?: string }[] })
   );
 }
 
-/** One run waiting for a decision, with its actions inline and its details a click away. */
-function Waiting({ run }: { run: RunRow }) {
+/**
+ * One run waiting for a decision, with its actions inline and its details a click away. `onDone` is
+ * told what was done: the card goes once the run stops waiting, so the Inbox says it.
+ */
+function Waiting({ run, onDone }: { run: RunRow; onDone: (what: string) => void }) {
   const merge = run.waitingGate === "merge";
   // Keyed on updatedAt too, so a run that moved and came back reads GitHub afresh.
   const details = useQuery({ queryKey: ["merge-gate", run.project, run.id, run.updatedAt], queryFn: () => api.mergeGate(run), enabled: merge });
@@ -162,6 +168,7 @@ function Waiting({ run }: { run: RunRow }) {
     <Card>
       <CardHeader>
         <Badge className="bg-amber-500/15 font-mono text-amber-700 dark:text-amber-300">{run.waitingGate ? `${run.waitingGate} gate` : "escalation"}</Badge>
+        {run.pausedAt && <PausedBadge since={run.pausedAt} />}
         <Link to={runPath(run)} className="font-medium underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-current">
           {run.issue !== null && <span className="mr-1.5 font-mono text-muted-foreground">#{run.issue}</span>}
           {run.title}
@@ -172,6 +179,11 @@ function Waiting({ run }: { run: RunRow }) {
       </CardHeader>
       <CardContent className="space-y-3">
         {reason && <p className="text-sm xl:max-w-3xl">{reason}</p>}
+        {run.pausedAt && (
+          <p className="text-sm text-muted-foreground xl:max-w-3xl" role="note">
+            You paused this run: whatever you decide here, the worker takes it up only once you continue it.
+          </p>
+        )}
         {merge && <MergeDetails details={details.data} loading={details.isPending} error={details.error} />}
         <OpenFeedback run={run} />
         <p className="text-xs text-muted-foreground">
@@ -183,12 +195,16 @@ function Waiting({ run }: { run: RunRow }) {
         {/* The reject/resume form keeps a readable width on wide screens; the card header does not. */}
         <div className="space-y-2 xl:max-w-3xl">
           {failed.length > 0 && <FailedChecks checks={failed} />}
-          <RunActions run={run} warn={failed.length > 0} />
+          <RunActions run={run} warn={failed.length > 0} onDone={(what) => onDone(`${label(run)}: ${what}`)} />
+          {run.pausedAt && <PauseRun run={run} onDone={(what) => onDone(`${label(run)}: ${what}`)} />}
         </div>
       </CardContent>
     </Card>
   );
 }
+
+/** How the Inbox names a run in what it says was done. */
+const label = (run: RunRow) => (run.issue !== null ? `#${run.issue}` : run.id);
 
 /** Where a pending draft stands, in a word. */
 function draftState(draft: DraftView): string {
@@ -232,6 +248,8 @@ export function Inbox() {
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const picked = project ? projects.data?.find((p) => p.key === project)?.name : undefined;
   const limited = (scheduler.data?.limited ?? []).filter((l) => !project || l.project === picked);
+  // The last decision made here: its card is gone once the run stops waiting.
+  const [done, setDone] = useState<string>();
 
   return (
     <section className="space-y-4">
@@ -249,10 +267,15 @@ export function Inbox() {
         </ul>
       )}
       {runs.error && <p className="text-sm text-destructive">{runs.error.message}</p>}
+      {done && (
+        <p role="status" aria-label="Decision result" className="text-sm">
+          {done}
+        </p>
+      )}
       {runs.data && human.length === 0 && <p className="text-sm text-muted-foreground">Nothing waits for you.</p>}
       <div className="space-y-3">
         {human.map((run) => (
-          <Waiting key={`${run.project}/${run.id}`} run={run} />
+          <Waiting key={`${run.project}/${run.id}`} run={run} onDone={setDone} />
         ))}
       </div>
       {author.length > 0 && (
@@ -266,6 +289,12 @@ export function Inbox() {
                   {run.title}
                 </Link>{" "}
                 <span className="text-xs text-muted-foreground">· {run.projectName}</span>
+                {run.pausedAt && (
+                  <>
+                    {" "}
+                    <PausedBadge since={run.pausedAt} />
+                  </>
+                )}
               </li>
             ))}
           </ul>

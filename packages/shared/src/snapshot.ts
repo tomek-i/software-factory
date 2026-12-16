@@ -78,6 +78,8 @@ export const snapshotRunSchema = z.object({
   round: count,
   waiting_gate: z.enum(GATES).nullable(),
   parked_from: z.enum(RUN_STATES).nullable(),
+  /** When a human paused it (`factory pause`). Added after the first snapshots: files from older factories have none. */
+  paused_at: timestamp.nullable().default(null),
   created_at: timestamp,
   updated_at: timestamp,
 });
