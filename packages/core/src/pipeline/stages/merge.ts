@@ -118,6 +118,7 @@ export async function merge(ctx: StageContext, run: Run): Promise<StepResult> {
       run: ctx.exec,
       events: ctx.deps.events,
       signal: ctx.signal,
+      runDir: dir,
     });
     if (!result.passed) {
       const fingerprint = resyncFingerprint({ gate: gateFingerprint(result, worktree.path) });

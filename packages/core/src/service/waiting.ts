@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { isTerminal } from "@factory/shared";
+import { checkSlotWaitOf } from "../gate/slots.js";
 import { feedbackDataOf, feedbackFile, oneLine } from "../pipeline/feedback.js";
 import { bullets, readValid, runDirOf, section } from "../pipeline/shared.js";
 import type { Project, Run, RunEvent, Store } from "../store/store.js";
@@ -36,6 +37,8 @@ export interface Waiting {
    * was likely done elsewhere; cancelling it closes `pr` too.
    */
   issueClosed?: { pr: number };
+  /** At the quality gate (or the merge stage's re-run of it), every check slot on the machine is taken. */
+  checkSlot?: { since: string };
 }
 
 /** The move that parked the run for a human: the last one into needs_human. */
@@ -47,14 +50,21 @@ export function parkingEvent(events: RunEvent[]): RunEvent | undefined {
   return undefined;
 }
 
-/** What a run waiting for a human is stuck on; for a run that is not waiting, only whether its issue was closed. */
+/**
+ * What a run waiting for a human is stuck on; for a run that is not waiting, only whether its issue
+ * was closed and whether it waits for a check slot.
+ */
 export function waitingOn(store: Store, project: Project, run: Run): Waiting {
   const issueClosed =
     !isTerminal(run.state) && run.pr_number !== null && run.issue_number !== null && store.getIssue(project.id, run.issue_number)?.state === "closed"
       ? { issueClosed: { pr: run.pr_number } }
       : {};
   // A stopped run can have its issue closed too, and cancelling it closes its PR: say so whatever its state.
-  if (run.state !== "needs_human") return issueClosed;
+  if (run.state !== "needs_human") {
+    // Read from the run folder: the run may be driven by another process, such as a child of `factory serve`.
+    const checkSlot = run.state === "gate" || run.state === "merge" ? checkSlotWaitOf(runDirOf(project.repo_path, run.id)) : undefined;
+    return { ...issueClosed, ...(checkSlot ? { checkSlot } : {}) };
+  }
   const parked = parkingEvent(store.listEvents(run.id));
   if (!parked) return issueClosed;
   // The loops' guards word every cap the same way (capProblem in transitions.ts).

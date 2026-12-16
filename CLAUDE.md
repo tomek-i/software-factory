@@ -14,6 +14,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `verdict.ts`: agent output headers (`verdictHeaderSchemas`), `parseVerdict`, findings, lessons
 - `capture.ts`: the capture agent's plan (`capturePlanSchema`), data only, same-origin paths
 - `registry.ts`: the per-user project list's file format (`registryFileSchema`)
+- `machine.ts`: this machine's settings file in `factoryDataDir` (`machineSettingsSchema`), such as `check_slots`
 - `snapshot.ts`: the `factory export` file (`snapshotSchema`), checked before an import writes anything
 - `settings.ts`: `SETTINGS`, every config setting with its label, help and kind, for the web app's Settings screen; a test fails when the schema gains a setting it lacks
 
@@ -42,6 +43,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `security/scan.ts`: the `security-scan` review lens, the claude-security plugin's CLI (`findSecurityScan`, `runSecurityScan`) and its findings as a review (`securityScanReviewText`)
 - `config/load.ts`: parses config; `config/trusted.ts`: `trustedReader`, `loadTrustedConfig`; `config/reset.ts`: `resetConfigText`, behind `factory config reset`; `config/edit.ts`: `editConfigText`, which sets, adds or resets settings keeping comments
 - `gate/gate.ts`: the quality gate (`runQualityGate`); `gate/secrets.ts`: secret scan of the diff
+- `gate/slots.ts`: the machine-wide check slots (`takeCheckSlot`), lease files in `factoryDataDir` that every factory process takes turns on, and the run's wait marker (`checkSlotWaitOf`); `machine.ts`: `checkSlotCount`, from the machine settings file
 - `git/worktrees.ts`: creates and removes run worktrees in the repo's `.worktrees` folder; `git/commit-remote.ts`: `commitToRemote`, a commit pushed from a temporary worktree (lessons, settings)
 - `lessons/publish.ts`: the lessons PR (`publishLessons`)
 - `notify/`: notifications (`notify` in the config): `notify.ts` sends to ntfy, Telegram and webhooks (`notifyAll`, `NOTIFY_ENV_VARS` for the tokens, kept from agents and checks), `message.ts` writes the messages, `watch.ts` (`watchForNotifications`) sends them as a drive's runs move, from `driveIssue`; `service/notify.ts`: `sendTestNotification`, behind `factory notify test`

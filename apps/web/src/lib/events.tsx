@@ -16,6 +16,10 @@ export function activityLine(event: RunEvent): string | undefined {
       return `→ ${event.to}: ${event.reason}`;
     case "gate:check":
       return `check ${event.name} ${event.passed ? "passed" : "failed"}`;
+    case "gate:wait":
+      return "waiting for a check slot";
+    case "gate:slot":
+      return "got a check slot";
     case "info":
       return event.message;
     default:
@@ -109,7 +113,8 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           if (event.type === "run") {
             const line = activityLine(event.event);
             if (line) setLive((l) => ({ ...l, activity: { ...l.activity, [event.event.runId]: line } }));
-            if (event.event.type === "run:state") void refetch();
+            // A wait for a check slot shows on the run's row, which comes from the server.
+            if (["run:state", "gate:wait", "gate:slot"].includes(event.event.type)) void refetch();
             return;
           }
           // An issue writer's progress goes onto its draft's page as it comes, without refetching anything.

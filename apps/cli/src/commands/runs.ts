@@ -26,6 +26,7 @@ import {
   type Run,
   type ServiceContext,
   type Store,
+  type Waiting,
 } from "@factory/core";
 import { isTerminal, type Gate, type RunState } from "@factory/shared";
 import { CliError, withProject, withProjectAsync } from "../context.js";
@@ -66,6 +67,10 @@ export function formatEvent(event: FactoryEvent, style: Style): string | undefin
       const result = style.check(event.passed, event.passed ? "passed" : "FAILED");
       return `[gate] ${event.name}: ${result} ${style.detail(`(${(event.durationMs / 1000).toFixed(1)}s)`)}`;
     }
+    case "gate:wait":
+      return `[gate] ${style.attention("waiting for a check slot")}: another run on this machine is running its checks`;
+    case "gate:slot":
+      return "[gate] got a check slot";
     case "info":
       return `    ${event.message}`;
   }
@@ -260,6 +265,12 @@ async function driveAndReport(
   }
 }
 
+/** What `factory status` says a run waits on. */
+function waitingCell(run: Run, waiting: Waiting): string {
+  // A closed issue outranks the gate: the work may be done elsewhere (see `factory show`).
+  return [run.waiting_gate, waiting.issueClosed ? "issue closed" : undefined, waiting.checkSlot ? "waiting for a check slot" : undefined].filter(Boolean).join(", ");
+}
+
 /** `factory status`: one line per run, after finishing runs whose PR was merged or closed on GitHub. */
 export function runStatus(cwd: string, options: { all?: boolean } = {}, deps: Pick<RunDeps, "run" | "style" | "github"> = {}): string {
   const style = deps.style ?? plain;
@@ -281,8 +292,7 @@ export function runStatus(cwd: string, options: { all?: boolean } = {}, deps: Pi
         r.state,
         `b${r.build_iterations + 1} r${r.review_rounds + 1}${r.resync_rounds ? `, ${r.resync_rounds} re-sync${r.resync_rounds > 1 ? "s" : ""}` : ""}`,
         `$${runCost(store, r.id).toFixed(2)}`,
-        // A closed issue outranks the gate: the work may be done elsewhere (see `factory show`).
-        [r.waiting_gate, waitingOn(store, project, r).issueClosed ? "issue closed" : undefined].filter(Boolean).join(", "),
+        waitingCell(r, waitingOn(store, project, r)),
       ]);
       const widths = header.map((_, i) => Math.max(...[header, ...rows].map((row) => row[i]!.length)));
       // Widths and padding come from the plain text; only the cell content is styled, never the padding.
