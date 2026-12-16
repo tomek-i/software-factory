@@ -38,18 +38,20 @@ export interface BudgetReached {
 const PLANNING = ["triage", "refine", "critic"];
 
 /**
- * When each of the run's rounds started. A round starts when the run moves into build, unless the
- * move only resumes a run a human found parked in build: that carries on the same round, so plain
- * resuming cannot reset the round's spend. Before the first build there is no round yet, and the
+ * When each of the run's rounds started. A round starts when the run moves into build, unless a
+ * human sends it there from a stop in build, or from a stop at its budget (which the loops check
+ * before they go back to build): that carries on the same round, so resuming cannot reset the
+ * round's spend; only a raise lifts its limit. Before the first build there is no round yet, and the
  * planning turns count as the current one.
  */
 export function roundStarts(events: RunEvent[]): string[] {
   const starts: string[] = [];
-  let parkedFrom: RunEvent["from_state"] = null;
+  let parked: RunEvent | undefined;
   for (const event of events) {
-    if (event.to_state === "needs_human" && event.from_state !== "needs_human") parkedFrom = event.from_state;
+    if (event.to_state === "needs_human" && event.from_state !== "needs_human") parked = event;
     if (event.to_state !== "build") continue;
-    if (event.from_state === "needs_human" && parkedFrom === "build") continue;
+    const budgetStop = (parked?.data as { budget?: unknown } | null | undefined)?.budget !== undefined;
+    if (event.from_state === "needs_human" && (parked?.from_state === "build" || budgetStop)) continue;
     starts.push(event.created_at);
   }
   return starts;

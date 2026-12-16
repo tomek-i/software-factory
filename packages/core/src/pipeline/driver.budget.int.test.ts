@@ -62,7 +62,7 @@ describe("PipelineDriver", () => {
       expect(store.getRun(run.id)).toMatchObject({ state: "needs_human", parked_from: "review" });
     });
 
-    it("parks a run whose current round reaches budget.round_usd, counting each round from its move into build", async () => {
+    it("parks a run whose round went over budget.round_usd before a failed gate sends it back to build, and keeps the round until a raise", async () => {
       const { driver, store, fake, ctx } = budgetSetup(
         [
           { output: TRIAGE(), costUsd: 0.5 },
@@ -76,30 +76,53 @@ describe("PipelineDriver", () => {
 
       const outcome = await driver.drive(run.id);
 
-      // Round 1 went over in its build, but the failed gate started round 2, whose build ran; its spend stops the review.
-      expect(outcome).toEqual({ kind: "parked", state: "needs_human", reason: "round budget reached: $3.20 of $3.00 (builder $3.20 over 1 round)" });
-      expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder", "builder"]);
-      expect(store.getRun(run.id)).toMatchObject({ parked_from: "review", round: 2 });
+      // The build took round 1 over, and the gate failed: the loop back to build would start round 2, so the run stops first.
+      const reason = "round budget reached: $3.50 of $3.00 (builder $3.50 over 1 round)";
+      expect(outcome).toEqual({ kind: "parked", state: "needs_human", reason });
+      expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder"]);
+      expect(store.getRun(run.id)).toMatchObject({ parked_from: "gate", round: 1, build_iterations: 0 });
 
-      // Resumed as is, it stops again before its next agent turn.
-      resumeRun(ctx, run.id, { to: "review", message: "go on" });
+      // Sent back to the builder as is, it carries on the same round, so it stops again before the turn.
+      resumeRun(ctx, run.id, { to: "build", message: "fix the check" });
       const resumed = await driver.drive(run.id);
-      expect(resumed).toMatchObject({ kind: "parked", reason: "round budget reached: $3.20 of $3.00 (builder $3.20 over 1 round)" });
-      expect(fake.calls()).toHaveLength(3);
+      expect(resumed).toEqual({ kind: "parked", state: "needs_human", reason });
+      expect(fake.calls()).toHaveLength(2);
+      expect(store.getRun(run.id)).toMatchObject({ parked_from: "build" });
 
       // The round's limit stopped it, so that is the one to raise: --budget alone would leave it reached.
       expect(() => approveRun(ctx, run.id, { budget: 20 })).toThrow(
-        new ServiceError(`Run ${run.id} would stop again at once: its round budget of $3.00 is reached ($3.20 spent in this round): raise it with --round-budget as well.`),
+        new ServiceError(`Run ${run.id} would stop again at once: its round budget of $3.00 is reached ($3.50 spent in this round): raise it with --round-budget as well.`),
       );
-      expect(() => approveRun(ctx, run.id, { roundBudget: 3 })).toThrow(
-        new ServiceError(`Run ${run.id} would stop again at once: --round-budget $3.00 is not above the $3.20 it has spent in this round.`),
+      expect(() => approveRun(ctx, run.id, { roundBudget: 3.5 })).toThrow(
+        new ServiceError(`Run ${run.id} would stop again at once: --round-budget $3.50 is not above the $3.50 it has spent in this round.`),
       );
-      expect(approveRun(ctx, run.id, { roundBudget: 5, message: "worth it" })).toMatchObject({ to: "review", raised: { round_usd: 5 } });
+      expect(approveRun(ctx, run.id, { roundBudget: 8, message: "worth it" })).toMatchObject({ to: "build", raised: { round_usd: 8 } });
       const raised = await driver.drive(run.id);
 
+      // The round goes on with the raised limit: $3.50 + $3.20 + $0.40 stays under $8.
       expect(raised).toMatchObject({ kind: "parked", state: "needs_human" });
       expect(store.getRun(run.id)).toMatchObject({ waiting_gate: "review" });
       expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder", "builder", "reviewer-code"]);
+    });
+
+    it("starts a new round when a run under budget.round_usd loops back to build, and parks on the new round's spend", async () => {
+      const { driver, store, fake } = budgetSetup(
+        [
+          { output: TRIAGE(), costUsd: 0.5 },
+          { ...buildStep("broken"), costUsd: 3.5 },
+          { ...buildStep("fixed"), costUsd: 3.2 },
+          { role: "reviewer-code", output: review("CHANGES", "major"), costUsd: 2 },
+        ],
+        "  round_usd: 4\n",
+      );
+      const run = driver.startRun(12);
+
+      const outcome = await driver.drive(run.id);
+
+      // Round 1 stayed under $4; round 2's build and review reach it before the verifier.
+      expect(outcome).toEqual({ kind: "parked", state: "needs_human", reason: "round budget reached: $5.20 of $4.00 (builder $3.20 over 1 round, reviews $2.00)" });
+      expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder", "builder", "reviewer-code"]);
+      expect(store.getRun(run.id)).toMatchObject({ parked_from: "review", round: 2 });
     });
 
     it("names both limits when both are reached, and only lets the run go on once both are raised", async () => {

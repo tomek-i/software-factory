@@ -297,6 +297,9 @@ export class StageContext {
     capReason: string,
     park: (reason: string, data?: Record<string, unknown>) => StepResult,
   ): StepResult {
+    // The builder's turn is next, and the move into build starts a new round: the round that ends here
+    // is checked now, while it is still the current one, or its spend would never stop the run.
+    if (this.overBudget(run)) return undefined;
     try {
       this.move(run, "build", reason, data, evidence);
     } catch (err) {

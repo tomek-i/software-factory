@@ -106,6 +106,9 @@ The issue writer runs only for `factory new`, and refine only for an issue triag
 - Before an agent turn starts, the engine adds up what the run's agents have cost so far.
   That is every turn: triage, refine, the spec critic, the builder (and its answers to review notes), the review lenses, the verifier, capture and the approver.
 - The review lenses start together, so they are checked once, before all of them.
+- A loop back to build (a failed gate, confirmed findings, a failed re-sync) is checked too, before the move.
+  That move starts a new round, so the round that ends there is checked while it is still the current one.
+  A run stopped there waits at the stage it was in: gate, review or merge.
 - When the run has spent `budget.run_usd`, or its current round `budget.round_usd`, the turn does not start.
   The run stops for you in `needs_human`, like a loop cap.
 - A turn is never stopped partway through.

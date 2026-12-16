@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { stageSetup } from "../../test/stage-setup.js";
 import type { AgentRun, RunEvent } from "../store/store.js";
 import { budgetLimits, budgetReached, budgetReason, roundStarts, spendOf, type Spend } from "./budget.js";
+import type { Evidence } from "./transitions.js";
 
 const at = (minute: number) => `2026-12-01T10:${String(minute).padStart(2, "0")}:00.000Z`;
 
@@ -56,6 +57,20 @@ describe("roundStarts", () => {
 
     expect(roundStarts(events)).toEqual([at(2), at(4), at(10)]);
     expect(roundStarts(events.slice(0, 2))).toEqual([]);
+  });
+
+  it("carries the round on when a human sends a run that stopped at its budget back to build, from wherever it stopped", () => {
+    const events = [
+      event("critic", "build", 1),
+      event("build", "gate", 2),
+      // The gate failed, and the round's spend stopped the run before the loop back to build.
+      event("gate", "needs_human", 3, { budget: { limit: "round", spentUsd: 3.5, maxUsd: 3 } }),
+      event("needs_human", "build", 4, { gate: "escalation" }),
+      event("build", "gate", 5),
+      event("gate", "build", 6),
+    ];
+
+    expect(roundStarts(events)).toEqual([at(1), at(6)]);
   });
 });
 
@@ -182,6 +197,22 @@ describe("budgetReached and StageContext.overBudget", () => {
     const reached = budgetReached(round.store, round.ctx.deps.config, round.run.id);
     expect(reached).toMatchObject({ limit: "round", spentUsd: 6, maxUsd: 3 });
     expect(reached?.also).toBeUndefined();
+  });
+
+  it("parks before a loop back to build (gate, review or merge) when the round that ends there reached its limit", () => {
+    const { store, ctx, current, lastMove } = spent({ round_usd: 3 }, [
+      ["builder", 2],
+      ["verifier", 1.5],
+    ]);
+    const park = vi.fn();
+    // Never read: the budget stops the run before the move that needs it.
+    const evidence = {} as Evidence;
+
+    expect(ctx.loopBack(current, "the verifier confirmed 1 of 1 blocking findings", { round: 1 }, evidence, "reviews", "reviews still have confirmed findings", park)).toBeUndefined();
+
+    expect(park).not.toHaveBeenCalled();
+    expect(store.getRun(current.id)).toMatchObject({ state: "needs_human", parked_from: "review", build_iterations: 0, review_rounds: 0 });
+    expect(lastMove()).toMatchObject({ from_state: "review", reason: "round budget reached: $3.50 of $3.00 (builder $2.00 over 1 round, reviews $1.50)" });
   });
 
   it("says in the reason when the round's limit is reached too", () => {

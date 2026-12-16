@@ -130,7 +130,8 @@ Both are unset by default: no limit.
 - Try 3 to 5 times your median run cost, which `factory cost` shows.
 - The cost is what Claude Code reports for each agent turn, as `factory cost` sums it.
 - A round starts when the run moves into build: its first build, or a loop or a human sending it back there.
-  Resuming a run that stopped in build carries on the same round.
+  Sending a run back to build after it stopped in build, or after it stopped at its budget, carries on the same round.
+  So resuming never resets a round's spend; only raising its limit lets the run go on.
   Before the first build, the planning turns (triage, refine, the spec critic) are the current round.
 - The deep security scan (`security.scan_when`) runs outside the agents the factory counts, so its cost is not in either limit.
 - When and how a run stops at its budget: [Pipeline: Budget](pipeline.md#budget).
