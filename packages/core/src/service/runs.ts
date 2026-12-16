@@ -6,6 +6,7 @@ import { loadTrustedConfig, trustedReader } from "../config/trusted.js";
 import { FactoryEvents } from "../events.js";
 import { fetchIssue } from "../github/issues.js";
 import { deleteMedia, MEDIA_MARKER, mediaTag } from "../github/media.js";
+import { applyStatusLabels, watchForStatusLabels } from "../github/labels.js";
 import { ghPort, type GithubPort } from "../github/port.js";
 import { approveTarget, nextAfterTriage, PipelineDriver, runDirOf, waitingCommit, type DriveOutcome } from "../pipeline/driver.js";
 import { quietMentions, withoutMarkers } from "../pipeline/shared.js";
@@ -28,6 +29,21 @@ export interface ServiceContext {
 export interface ServiceDeps {
   run?: CommandRunner;
   github?: GithubPort;
+}
+
+/** Set when the run's status labels could not be set on its issue (`github.status_labels`); the action went ahead all the same. */
+export interface LabelWarning {
+  labelWarning?: string;
+}
+
+/**
+ * Best effort, after a human moved a run: mirror its new state as labels on its issue, by the
+ * trusted config. Returns the warning to show, never throws.
+ */
+export function labelRun(ctx: ServiceContext, trusted: FactoryConfig, runId: string, deps: ServiceDeps = {}): LabelWarning {
+  const run = ctx.store.getRun(runId);
+  const warning = run && applyStatusLabels(() => deps.github ?? ghPort(ctx.project, deps.run), trusted, run);
+  return warning ? { labelWarning: warning } : {};
 }
 
 function parseIssueNumber(value: string): number {
@@ -150,15 +166,16 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
   const read = trustedReader(project.repo_path, defaultBranch, deps.run);
   const config = loadTrustedConfig(read, defaultBranch);
   const { owner } = deps;
-  // Notifications listen to the run's events, so there are events even when nobody else wants them.
-  const events = deps.events ?? (config.notify.targets.length ? new FactoryEvents() : undefined);
+  // Notifications and status labels listen to the run's events, so there are events even when nobody else wants them.
+  const events = deps.events ?? (config.notify.targets.length || config.github.status_labels ? new FactoryEvents() : undefined);
+  const github = deps.github ?? ghPort(project, deps.run);
   const driver = new PipelineDriver({
     store,
     project,
     config,
     read,
     runAgent: createAgentRunner({ store, events, env: deps.env }),
-    github: deps.github ?? ghPort(project, deps.run),
+    github,
     owner,
     events,
     run: deps.run,
@@ -177,16 +194,22 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
     run = driver.startRun(number, { unsafe: options.unsafe });
   }
   if (options.unsafe && !run.unsafe) deps.onNotice?.({ type: "unsafe_ignored", runId: run.id });
-  // Running an issue that was waiting for its author means "they answered": triage it again.
-  if (run.state === "needs_info" && options.retriage !== false) run = driver.retriage(run.id);
-
-  const stop = () => releaseRun(store, run.id, owner);
-  deps.onNotice?.({ type: "started", run, issue, stop });
-  const notifier = events && config.notify.targets.length ? watchForNotifications(store, project, config, events, deps.notify) : undefined;
+  // Started before the retriage below, so its move is labelled too; stopped once the drive returns.
+  const stopLabels = events ? watchForStatusLabels(store, () => github, config, events) : () => {};
+  // A new run is created without a move, and a run picked up again may never have been labelled.
+  const startWarning = applyStatusLabels(() => github, config, run);
+  if (startWarning) events?.emit({ type: "info", runId: run.id, message: startWarning });
+  let notifier: ReturnType<typeof watchForNotifications> | undefined;
   try {
+    // Running an issue that was waiting for its author means "they answered": triage it again.
+    if (run.state === "needs_info" && options.retriage !== false) run = driver.retriage(run.id);
+    const stop = () => releaseRun(store, run.id, owner);
+    deps.onNotice?.({ type: "started", run, issue, stop });
+    notifier = events && config.notify.targets.length ? watchForNotifications(store, project, config, events, deps.notify) : undefined;
     const outcome = await driver.drive(run.id);
     return { outcome, run: store.getRun(run.id)! };
   } finally {
+    stopLabels();
     // Before returning: `factory run` and a child drive exit right after, and would cut a send short.
     await notifier?.close();
   }
@@ -217,7 +240,7 @@ export function continuation(store: Store, project: Project, run: Run, to: RunSt
   return run.unsafe ? "unsafe" : "ready";
 }
 
-export interface Approved {
+export interface Approved extends LabelWarning {
   /** The run as it is after the move. */
   run: Run;
   /** The gate it was waiting at. */
@@ -226,8 +249,9 @@ export interface Approved {
 }
 
 /** Let a run waiting at a gate continue to where the gate leads. */
-export function approveRun(ctx: ServiceContext, ref: string, options: { message?: string }, run?: CommandRunner): Approved {
+export function approveRun(ctx: ServiceContext, ref: string, options: { message?: string }, deps: ServiceDeps = {}): Approved {
   const { store, project } = ctx;
+  const { run } = deps;
   const target = findRun(store, project, ref);
   if (target.state !== "needs_human" || !target.waiting_gate) {
     throw new ServiceError(`Run ${target.id} is not waiting at a gate (it is ${target.state}).`);
@@ -240,7 +264,7 @@ export function approveRun(ctx: ServiceContext, ref: string, options: { message?
   // A merge approval is for the commit that was waiting, so a later change cannot ride on it.
   const commitSha = gate === "merge" ? waitingCommit(store.listEvents(target.id)) : undefined;
   new RunMachine(store, trusted).resume(target.id, to, { comment: options.message?.trim() || "approved", commitSha });
-  return { run: store.getRun(target.id)!, gate, to };
+  return { run: store.getRun(target.id)!, gate, to, ...labelRun(ctx, trusted, target.id, deps) };
 }
 
 /**
@@ -251,8 +275,8 @@ export function resumeRun(
   ctx: ServiceContext,
   ref: string,
   options: { to: string; message: string; resetLoops?: boolean },
-  run?: CommandRunner,
-): { run: Run; to: RunState } {
+  deps: ServiceDeps = {},
+): { run: Run; to: RunState } & LabelWarning {
   const { store, project } = ctx;
   if (!options.message?.trim()) throw new ServiceError("Say why with -m.");
   const target = findRun(store, project, ref);
@@ -262,8 +286,9 @@ export function resumeRun(
     throw new ServiceError(`Run ${target.id} can resume to: ${allowed.join(", ")}.`);
   }
   const to = options.to as RunState;
-  new RunMachine(store, trustedConfig(project, ctx.config, run)).resume(target.id, to, { comment: options.message, resetLoops: options.resetLoops });
-  return { run: store.getRun(target.id)!, to };
+  const trusted = trustedConfig(project, ctx.config, deps.run);
+  new RunMachine(store, trusted).resume(target.id, to, { comment: options.message, resetLoops: options.resetLoops });
+  return { run: store.getRun(target.id)!, to, ...labelRun(ctx, trusted, target.id, deps) };
 }
 
 /**
@@ -271,10 +296,11 @@ export function resumeRun(
  * comments, so an answer given here is added to the body under `## Answers` first. The body is
  * fetched from GitHub just before, so an edit the author made since the last sync is kept; one saved
  * in the seconds between that fetch and the edit is lost, as GitHub has no conditional edit. If
- * GitHub refuses the edit this throws, and the run keeps waiting. Nothing after the edit asks
- * GitHub, so a failure can't leave the answer added while the run still waits for it.
+ * GitHub refuses the edit this throws, and the run keeps waiting. After the edit GitHub is only
+ * asked to set the status labels, which never throws (see labelRun), so a failure can't leave the
+ * answer added while the run still waits for it.
  */
-export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: string }, deps: ServiceDeps = {}): { run: Run } {
+export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: string }, deps: ServiceDeps = {}): { run: Run } & LabelWarning {
   const { store, project } = ctx;
   const target = findRun(store, project, ref);
   const waiting = (run: Run) => {
@@ -294,8 +320,9 @@ export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: 
     store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
   }
   const reason = answer ? "triage again: answered from the web" : "triage again from the web";
-  new RunMachine(store, trustedConfig(project, ctx.config, deps.run)).transition(target.id, "triage", { reason });
-  return { run: store.getRun(target.id)! };
+  const trusted = trustedConfig(project, ctx.config, deps.run);
+  new RunMachine(store, trusted).transition(target.id, "triage", { reason });
+  return { run: store.getRun(target.id)!, ...labelRun(ctx, trusted, target.id, deps) };
 }
 
 /** What happened to the screenshots release of a run that ended. */
@@ -321,7 +348,7 @@ export function dropMedia(project: Project, runId: string, run?: CommandRunner):
   }
 }
 
-export interface Ended {
+export interface Ended extends LabelWarning {
   /** The run as it is after it ended. */
   run: Run;
   media?: DroppedMedia;
@@ -330,18 +357,21 @@ export interface Ended {
 }
 
 /** End a run waiting at a gate. */
-export function rejectRun(ctx: ServiceContext, ref: string, options: { message: string }, run?: CommandRunner): Ended & { gate: Gate } {
+export function rejectRun(ctx: ServiceContext, ref: string, options: { message: string }, deps: ServiceDeps = {}): Ended & { gate: Gate } {
   const { store, project, config } = ctx;
+  const { run } = deps;
   if (!options.message?.trim()) throw new ServiceError("Say why with -m.");
   const target = findRun(store, project, ref);
   if (target.state !== "needs_human" || !target.waiting_gate) {
     throw new ServiceError(`Run ${target.id} is not waiting at a gate (it is ${target.state}).`);
   }
-  new RunMachine(store, trustedConfig(project, config, run)).resume(target.id, "rejected", { comment: options.message });
+  const trusted = trustedConfig(project, config, run);
+  new RunMachine(store, trusted).resume(target.id, "rejected", { comment: options.message });
+  const labels = labelRun(ctx, trusted, target.id, deps);
   // A run waiting at a gate has no worker, so nothing runs in its worktree.
   const cleaned = cleanUpNow(store, project, config, target.id, run);
   const media = dropMedia(project, target.id, run);
-  return { run: store.getRun(target.id)!, gate: target.waiting_gate, media, cleaned };
+  return { run: store.getRun(target.id)!, gate: target.waiting_gate, media, cleaned, ...labels };
 }
 
 /**
@@ -363,10 +393,25 @@ export function cancelRun(ctx: ServiceContext, ref: string, reason: string, deps
   const running = driven ? store.listAgentRuns(target.id).filter((a) => a.status === "running" && a.pid) : [];
   for (const agent of running) killTree(agent.pid!);
   new RunMachine(store, config).cancel(target.id, reason);
+  const labels = labelsAfterCancel(ctx, target.id, deps);
   // A driven run's worker may still be stopping in the worktree; it cleans up once it has.
   const cleaned = driven ? [] : cleanUpNow(store, project, config, target.id, run);
   const media = dropMedia(project, target.id, run);
-  return { run: store.getRun(target.id)!, stopped: running.length, media, cleaned, ...(closedPr !== undefined ? { closedPr } : {}) };
+  return { run: store.getRun(target.id)!, stopped: running.length, media, cleaned, ...labels, ...(closedPr !== undefined ? { closedPr } : {}) };
+}
+
+/**
+ * A cancel never needed the trusted config, and must not fail for want of it: when it cannot be
+ * read, whether labels are on is unknown, so none are set and the reason is the warning.
+ */
+function labelsAfterCancel(ctx: ServiceContext, runId: string, deps: ServiceDeps): LabelWarning {
+  let trusted: FactoryConfig;
+  try {
+    trusted = trustedConfig(ctx.project, ctx.config, deps.run);
+  } catch (err) {
+    return ctx.config.github.status_labels ? { labelWarning: `status labels not set: ${(err as Error).message.split("\n")[0]}` } : {};
+  }
+  return labelRun(ctx, trusted, runId, deps);
 }
 
 /**

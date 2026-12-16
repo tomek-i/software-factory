@@ -56,7 +56,8 @@ export function runDismiss(cwd: string, ref: string, alert: string, options: { r
       const done = `Dismissed alert ${describeAlert(dismissed.alert)} as ${reason}.`;
       if (dismissed.continued) {
         const issue = dismissed.run.issue_number;
-        return `${done}\n${dismissed.check} passes now; ${dismissed.run.id} goes back to merge.${issue === null ? "" : ` Continue with \`factory run ${issue}\`.`}`;
+        const labels = dismissed.labelWarning ? `\nwarning: ${dismissed.labelWarning}` : "";
+        return `${done}\n${dismissed.check} passes now; ${dismissed.run.id} goes back to merge.${issue === null ? "" : ` Continue with \`factory run ${issue}\`.`}${labels}`;
       }
       return `${done}\nStill failing on the PR: ${dismissed.failing.join(", ")}. The run keeps waiting; \`factory checks ${dismissed.run.id}\` lists what is left.`;
     },

@@ -223,7 +223,7 @@ describe("approve, resume, reject and cancel", () => {
     writeFileSync(join(runDir, MEDIA_MARKER), "release\n");
     expect(() => rejectRun(s.ctx, run.id, { message: "" })).toThrow(new ServiceError("Say why with -m."));
 
-    const rejected = rejectRun(s.ctx, run.id, { message: "not now" }, fakeGh());
+    const rejected = rejectRun(s.ctx, run.id, { message: "not now" }, { run: fakeGh() });
 
     expect(rejected).toMatchObject({
       run: { id: run.id, state: "rejected", waiting_gate: null },

@@ -154,6 +154,9 @@ export function setup(
   const replies: { thread: string; body: string }[] = [];
   const resolved: string[] = [];
   const issues: { number: number; title: string; body: string; labels?: string[] }[] = [];
+  // Status label edits; `labelError.message` makes each edit throw.
+  const labelEdits: { number: number; add: string[]; remove: string[] }[] = [];
+  const labelError: { message?: string } = {};
   const github: GithubPort = {
     commentOnIssue: (issue, body) => comments.push({ issue, body, id: 100 + comments.length, edits: 0 }),
     findComment: (issue, marker) => comments.findLast((c) => c.issue === issue && c.body.startsWith(marker))?.id,
@@ -173,6 +176,10 @@ export function setup(
       if (!issueBody.own) throw new Error("the factory edited an issue it did not write");
       issueBody.text = body;
       issueBody.edits++;
+    },
+    setIssueLabels: (number, labels) => {
+      if (labelError.message) throw new Error(labelError.message);
+      labelEdits.push({ number, ...labels });
     },
     findPullRequest: (branch) => (prs.some((p) => p.head === branch) ? 7 : undefined),
     createDraftPullRequest: (pr) => {
@@ -267,7 +274,7 @@ export function setup(
     capture: options.capture,
     securityScan: options.securityScan ?? (() => Promise.reject(new Error("no security scan in this test"))),
   });
-  return { root, remote, store, project, driver, fake, github, comments, issueBody, prs, readyPrs, closedReady, edits, reviews, reviewErrors, seen, pr, merges, dismissals, replies, resolved, issues };
+  return { root, remote, store, project, driver, fake, github, comments, issueBody, prs, readyPrs, closedReady, edits, reviews, reviewErrors, seen, pr, merges, dismissals, replies, resolved, issues, labelEdits, labelError };
 }
 
 /** Helpers of the `PipelineDriver > reviews` tests. */

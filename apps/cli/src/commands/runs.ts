@@ -404,8 +404,8 @@ export async function runApprove(
   return withProjectAsync(
     cwd,
     async (ctx) => {
-      const { run, gate, to } = approveRun(ctx, ref, options, deps.run);
-      const done = `Approved the ${gate} gate of ${run.id}; it moves to ${to}.`;
+      const { run, gate, to, labelWarning } = approveRun(ctx, ref, options, deps);
+      const done = `Approved the ${gate} gate of ${run.id}; it moves to ${to}.${describeLabelWarning(labelWarning)}`;
       return continueRun(ctx, run, to, done, options, deps);
     },
     deps.run,
@@ -426,12 +426,17 @@ export async function runResume(
   return withProjectAsync(
     cwd,
     async (ctx) => {
-      const { run, to } = resumeRun(ctx, ref, options, deps.run);
+      const { run, to, labelWarning } = resumeRun(ctx, ref, options, deps);
       const loops = options.resetLoops ? " with a fresh loop budget" : "";
-      return continueRun(ctx, run, to, `Resumed ${run.id} to ${to}${loops}.`, options, deps);
+      return continueRun(ctx, run, to, `Resumed ${run.id} to ${to}${loops}.${describeLabelWarning(labelWarning)}`, options, deps);
     },
     deps.run,
   );
+}
+
+/** A line for the command's output when the run's status labels could not be set, or "". */
+function describeLabelWarning(warning: string | undefined): string {
+  return warning ? `\nwarning: ${warning}` : "";
 }
 
 /** A line for the command's output about the run's screenshots release, or "" when it had none. */
@@ -442,15 +447,15 @@ function describeMedia(media: DroppedMedia | undefined): string {
 }
 
 /** `factory reject <run> -m <why>`: end a run waiting at a gate. */
-export function runReject(cwd: string, ref: string, options: { message: string }, run?: CommandRunner): string {
+export function runReject(cwd: string, ref: string, options: { message: string }, deps: Pick<RunDeps, "run" | "github"> = {}): string {
   return withProject(
     cwd,
     (ctx) => {
-      const rejected = rejectRun(ctx, ref, options, run);
+      const rejected = rejectRun(ctx, ref, options, deps);
       const cleaned = rejected.cleaned.map((l) => `\n${l}`).join("");
-      return `Rejected ${rejected.run.id} at the ${rejected.gate} gate.${describeMedia(rejected.media)}${cleaned}`;
+      return `Rejected ${rejected.run.id} at the ${rejected.gate} gate.${describeLabelWarning(rejected.labelWarning)}${describeMedia(rejected.media)}${cleaned}`;
     },
-    run,
+    deps.run,
   );
 }
 
@@ -467,7 +472,7 @@ export function runCancel(cwd: string, ref: string, options: { message?: string 
       const stopped = count ? ` Stopped ${count} agent process${count > 1 ? "es" : ""}.` : "";
       // Its issue was closed on GitHub, so its PR went with it.
       const pr = closedPr === undefined ? "" : `\nClosed PR #${closedPr} and deleted its branch: the issue was closed on GitHub.`;
-      return `Cancelled ${cancelled.run.id}.${stopped}${describeMedia(cancelled.media)}${pr}${cancelled.cleaned.map((l) => `\n${l}`).join("")}`;
+      return `Cancelled ${cancelled.run.id}.${stopped}${describeLabelWarning(cancelled.labelWarning)}${describeMedia(cancelled.media)}${pr}${cancelled.cleaned.map((l) => `\n${l}`).join("")}`;
     },
     deps.run,
   );

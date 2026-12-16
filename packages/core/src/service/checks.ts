@@ -3,7 +3,7 @@ import { RunMachine } from "../pipeline/transitions.js";
 import type { Run } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 import { ServiceError } from "./errors.js";
-import { findRun, trustedConfig, type ServiceContext } from "./runs.js";
+import { findRun, labelRun, trustedConfig, type LabelWarning, type ServiceContext } from "./runs.js";
 
 /** A required check that failed on the run's PR. */
 export interface FailedCheck {
@@ -31,7 +31,7 @@ export const DISMISS_REASON_FLAGS: Record<string, DismissReason> = {
   "used-in-tests": "used in tests",
 };
 
-export interface Dismissed {
+export interface Dismissed extends LabelWarning {
   /** The run as it is after the dismissal. */
   run: Run;
   alert: CodeScanningAlert;
@@ -137,5 +137,5 @@ export function dismissAlert(
     comment: `${check.name} passes after dismissing alert #${alert.number}`,
     data: { dismissed: { alert: alert.number, rule: alert.rule, tool: alert.tool, reason, comment } },
   });
-  return { run: store.getRun(target.id)!, alert, check: check.name, failing, continued: true };
+  return { run: store.getRun(target.id)!, alert, check: check.name, failing, continued: true, ...labelRun(ctx, trusted, target.id, { ...deps, github }) };
 }

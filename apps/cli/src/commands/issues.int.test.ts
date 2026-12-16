@@ -118,6 +118,7 @@ describe("issue commands", () => {
       commentBody: () => "",
       ownIssueBody: () => undefined,
       editIssueBody: () => undefined,
+      setIssueLabels: () => undefined,
       findPullRequest: () => undefined,
       createDraftPullRequest: () => 1,
       createPullRequest: () => 1,

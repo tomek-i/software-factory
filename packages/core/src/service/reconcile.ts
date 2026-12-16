@@ -1,9 +1,11 @@
 import type { FactoryConfig } from "@factory/shared";
+import { loadTrustedConfig, trustedReader } from "../config/trusted.js";
+import { applyStatusLabels } from "../github/labels.js";
 import { ghPort, type GithubPort } from "../github/port.js";
 import { cleanupFinishedRun, cleanupFinishedRuns, describeCleanup } from "../pipeline/cleanup.js";
 import { runDirOf } from "../pipeline/driver.js";
 import { reconcileWithGithub } from "../pipeline/reconcile.js";
-import type { Project, Store } from "../store/store.js";
+import type { Project, Run, Store } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 
 /**
@@ -20,11 +22,41 @@ export function reconcileRuns(
 ): string[] {
   // Without a GitHub repository no run has a PR or an issue on GitHub.
   if (!deps.github && !project.github_repo) return [];
+  const labelWarnings: string[] = [];
   try {
-    return reconcileWithGithub(store, project, deps.github ?? ghPort(project, deps.run), config, onMoved);
+    const github = deps.github ?? ghPort(project, deps.run);
+    const labels = statusLabeller(project, config, github, deps.run);
+    const lines = reconcileWithGithub(store, project, github, config, (runId) => {
+      const run = store.getRun(runId);
+      const warning = run && labels(run);
+      if (warning) labelWarnings.push(`warning: ${warning}`);
+      onMoved?.(runId);
+    });
+    return [...lines, ...labelWarnings];
   } catch (err) {
-    return [`warning: could not check GitHub: ${(err as Error).message}`];
+    return [...labelWarnings, `warning: could not check GitHub: ${(err as Error).message}`];
   }
+}
+
+/**
+ * Sets a finished run's status labels by the trusted config, read the first time a run moved: most
+ * reconciles move none. When it cannot be read, whether labels are on is unknown, so none are set;
+ * the working copy's setting only decides whether that is worth a warning.
+ */
+function statusLabeller(project: Project, config: FactoryConfig, github: GithubPort, run?: CommandRunner): (moved: Run) => string | undefined {
+  let trusted: FactoryConfig | Error | undefined;
+  return (moved) => {
+    if (trusted === undefined) {
+      try {
+        const defaultBranch = config.project.default_branch;
+        trusted = loadTrustedConfig(trustedReader(project.repo_path, defaultBranch, run), defaultBranch);
+      } catch (err) {
+        trusted = err as Error;
+      }
+    }
+    if (trusted instanceof Error) return config.github.status_labels ? `status labels not set: ${trusted.message.split("\n")[0]}` : undefined;
+    return applyStatusLabels(() => github, trusted, moved);
+  };
 }
 
 /** What reconcileAndSweep did, as lines in the order it happened. */
