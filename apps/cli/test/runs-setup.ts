@@ -40,6 +40,7 @@ export const github: GithubPort = {
   commentBody: () => "",
   ownIssueBody: () => undefined,
   editIssueBody: () => undefined,
+  setIssueLabels: () => undefined,
   findPullRequest: () => undefined,
   createDraftPullRequest: () => 7,
   // Numbered 8, 9, ...; open unless prStates says otherwise.

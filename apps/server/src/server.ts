@@ -488,15 +488,15 @@ export function createServer(options: ServerOptions): FastifyInstance {
 
   // After approve or resume the run sits in a working stage without a lease: the scheduler continues it.
   runAction("approve", (ctx, run, body) => {
-    const approved = approveRun(ctx, run.id, { message: text(body, "message") }, options.run);
+    const approved = approveRun(ctx, run.id, { message: text(body, "message") }, { run: options.run, github: options.github?.(ctx.project) });
     return { run: approved.run, gate: approved.gate, to: approved.to, continuation: continuation(ctx.store, ctx.project, approved.run, approved.to) };
   });
   runAction("reject", (ctx, run, body) => {
-    const rejected = rejectRun(ctx, run.id, { message: text(body, "message") ?? "" }, options.run);
+    const rejected = rejectRun(ctx, run.id, { message: text(body, "message") ?? "" }, { run: options.run, github: options.github?.(ctx.project) });
     return { run: rejected.run, gate: rejected.gate, media: rejected.media, cleaned: rejected.cleaned };
   });
   runAction("resume", (ctx, run, body) => {
-    const resumed = resumeRun(ctx, run.id, { to: text(body, "to") ?? "", message: text(body, "message") ?? "", resetLoops: flag(body, "resetLoops") }, options.run);
+    const resumed = resumeRun(ctx, run.id, { to: text(body, "to") ?? "", message: text(body, "message") ?? "", resetLoops: flag(body, "resetLoops") }, { run: options.run, github: options.github?.(ctx.project) });
     return { run: resumed.run, to: resumed.to, continuation: continuation(ctx.store, ctx.project, resumed.run, resumed.to) };
   });
   // The author's answers, or word that they are in the issue or the repo now: triage runs again.

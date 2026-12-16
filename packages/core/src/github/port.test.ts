@@ -460,6 +460,15 @@ describe("ghPort", () => {
     expect(existsSync(calls[0]!.at(-1)!)).toBe(false);
   });
 
+  it("adds and removes an issue's labels in one edit, each label its own argument", () => {
+    const gh = fakeGh("");
+    ghPort(project, gh.run).setIssueLabels(3, { add: ["factory", "factory:in-progress"], remove: ["factory:needs info"] });
+    expect(gh.calls).toEqual([["issue", "edit", "3", "-R", "o/r", "--add-label", "factory", "--add-label", "factory:in-progress", "--remove-label", "factory:needs info"]]);
+    ghPort(project, gh.run).setIssueLabels(3, { add: [], remove: [] });
+    expect(gh.calls).toHaveLength(1);
+    expect(() => ghPort(project, fakeGh("", 1).run).setIssueLabels(3, { add: ["factory"], remove: [] })).toThrow(/gh issue edit failed: boom/);
+  });
+
   it("marks factory comments", () => {
     expect(factoryComment("run-1-a", "triage-reject", "  nope  ")).toBe("<!-- factory:run-1-a:triage-reject -->\nnope\n");
   });

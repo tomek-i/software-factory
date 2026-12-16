@@ -26,6 +26,7 @@ function setup(prs: Record<number, Omit<PullRequestState, "number"> | Error>, re
     commentBody: () => "",
     ownIssueBody: () => "## Acceptance criteria\n- [ ] done\n",
     editIssueBody: (number, body) => issueEdits.push({ number, body }),
+    setIssueLabels: () => undefined,
     findPullRequest: () => undefined,
     createDraftPullRequest: () => 1,
     createPullRequest: () => 1,

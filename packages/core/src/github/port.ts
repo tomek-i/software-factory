@@ -46,6 +46,11 @@ export interface GithubPort {
   ownIssueBody(issueNumber: number): string | undefined;
   /** Replace an issue's body. */
   editIssueBody(issueNumber: number, body: string): void;
+  /**
+   * Add and remove labels on an issue in one edit; its other labels stay. GitHub refuses a label the
+   * repository does not have. Only for the factory's status labels (`applyStatusLabels`).
+   */
+  setIssueLabels(issueNumber: number, labels: { add: string[]; remove: string[] }): void;
   /** The open pull request whose head is this branch, if any. */
   findPullRequest(branch: string): number | undefined;
   /** Open pull requests whose head branch starts with `prefix`, e.g. `factory/lessons-`. */
@@ -379,6 +384,11 @@ export function ghPort(project: Project, run: CommandRunner = runCommand): Githu
     },
     editIssueBody(issueNumber, body) {
       withBodyFile(body, (file) => gh(["issue", "edit", String(issueNumber), "-R", repo, "--body-file", file]));
+    },
+    setIssueLabels(issueNumber, { add, remove }) {
+      if (!add.length && !remove.length) return;
+      const args = [...add.flatMap((label) => ["--add-label", label]), ...remove.flatMap((label) => ["--remove-label", label])];
+      gh(["issue", "edit", String(issueNumber), "-R", repo, ...args]);
     },
     findPullRequest(branch) {
       const out = gh(["pr", "list", "-R", repo, "--head", branch, "--state", "open", "--json", "number", "--limit", "1"]);
