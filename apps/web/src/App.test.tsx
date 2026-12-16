@@ -318,6 +318,33 @@ describe("inbox", () => {
     await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/resume", body: { state: "needs_human", to: "triage", message: "try again", resetLoops: false } }]));
   });
 
+  it("raises the budget of a run that stopped at it, only above what it spent", async () => {
+    server.runs = [
+      runRow({
+        waitingGate: null,
+        reason: "budget reached: $10.40 of $10.00 (builder $7.10 over 3 rounds, reviews $2.60, planning $0.70)",
+        resumeTargets: ["build", "triage"],
+        budgetReached: { limit: "run", spentUsd: 10.4, maxUsd: 10 },
+      }),
+    ];
+    renderAt("/inbox");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/^budget reached: \$10\.40 of \$10\.00/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Raise budget/ }));
+    expect(screen.getByText(/It spent \$10\.40 of \$10\.00\. The new limit is for this run only: it goes back to the stage it stopped in, and on until it reaches the new limit\./)).toBeTruthy();
+    const amount = screen.getByLabelText(/New budget for this run \(USD\)/);
+    const submit = screen.getByRole("button", { name: "Raise budget" }) as HTMLButtonElement;
+    await user.type(amount, "10");
+    expect(submit.disabled).toBe(true);
+    await user.clear(amount);
+    await user.type(amount, "20");
+    await user.click(submit);
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/approve", body: { state: "needs_human", budget: 20 } }]));
+  });
+
   it("sends a run at a gate back to an earlier stage, explaining each target, with the loops reset when a cap stopped it", async () => {
     server.runs = [
       runRow({

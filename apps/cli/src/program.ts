@@ -264,8 +264,9 @@ export function buildProgram(): Command {
     .description("let a run waiting at a gate continue, and keep running it")
     .argument("<run>", "run id, id prefix, or issue number")
     .option("-m, --message <text>", "why (stored with the decision)")
+    .option("--budget <usd>", "for a run stopped at its budget: raise that limit to this many USD for this run")
     .option("--no-run", "only record the approval; continue later with `factory run`")
-    .action(async (ref: string, options: { message?: string; run: boolean }) => {
+    .action(async (ref: string, options: { message?: string; budget?: string; run: boolean }) => {
       if (options.run) refuseRunningOnItself(process.cwd());
       console.log(await runApprove(process.cwd(), ref, options, { style: styleFor(process.stdout) }));
     });

@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { buildStep, review, reviewConfig, setup, TRIAGE } from "../../test/driver-setup.js";
+import { git, REVIEW_PASS } from "../../test/helpers.js";
+import { loadConfig } from "../config/load.js";
+import { ServiceError } from "../service/errors.js";
+import { approveRun, resumeRun, type ServiceContext } from "../service/runs.js";
+import { waitingOn } from "../service/waiting.js";
+
+/** One review lens, the review gate at human, and the given budget. */
+const budgetConfig = (budget: string) => reviewConfig(`reviews:\n  always: [code]\n  ui: []\nbudget:\n${budget}`);
+
+function budgetSetup(steps: Parameters<typeof setup>[0], budget: string) {
+  const s = setup(steps, { config: budgetConfig(budget) });
+  const ctx: ServiceContext = { store: s.store, project: s.project, config: loadConfig(s.root) };
+  return { ...s, ctx };
+}
+
+describe("PipelineDriver", () => {
+  describe("budget", () => {
+    it("parks a run over budget.run_usd before its next agent turn, keeps the turn that went over, and goes on to a raised budget", async () => {
+      const { driver, store, project, fake, prs, remote, ctx } = budgetSetup(
+        [
+          { output: TRIAGE(), costUsd: 1 },
+          { ...buildStep("fixed"), costUsd: 5 },
+          { role: "reviewer-code", output: review("CHANGES", "major"), costUsd: 2.5 },
+        ],
+        "  run_usd: 5\n",
+      );
+      const run = driver.startRun(12);
+
+      const outcome = await driver.drive(run.id);
+
+      // The builder's turn took the run over its budget and still finished: its commit is pushed and the PR opened.
+      expect(outcome).toEqual({ kind: "parked", state: "needs_human", reason: "budget reached: $6.00 of $5.00 (builder $5.00 over 1 round, planning $1.00)" });
+      expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder"]);
+      expect(prs).toHaveLength(1);
+      const { worktree_path, branch } = store.getRun(run.id)!;
+      expect(git(remote, "rev-parse", `refs/heads/${branch}`)).toBe(git(worktree_path!, "rev-parse", "HEAD"));
+      expect(store.getRun(run.id)).toMatchObject({ state: "needs_human", parked_from: "review", waiting_gate: null });
+      expect(waitingOn(store, project, store.getRun(run.id)!)).toEqual({ budgetReached: { limit: "run", spentUsd: 6, maxUsd: 5 } });
+
+      // Not a gate: approving needs a raise, and one that does not stop the run again at once.
+      expect(() => approveRun(ctx, run.id, {})).toThrow(
+        new ServiceError(`Run ${run.id} is not waiting at a gate (it is needs_human). It stopped at its budget: raise it with --budget, or resume it.`),
+      );
+      expect(() => approveRun(ctx, run.id, { budget: 6 })).toThrow(new ServiceError(`Run ${run.id} has spent $6.00: a budget of $6.00 would stop it again at once.`));
+
+      const approved = approveRun(ctx, run.id, { budget: 8 });
+
+      expect(approved).toMatchObject({ to: "review", budget: { limit: "run", maxUsd: 8 } });
+      expect(approved.gate).toBeUndefined();
+      expect(store.listEvents(run.id).at(-1)).toMatchObject({ from_state: "needs_human", to_state: "review", reason: "human: budget raised to $8.00", data: { raisedBudget: { run_usd: 8 } } });
+      expect(store.listDecisions(run.id).at(-1)).toMatchObject({ gate: "escalation", actor: "human", outcome: "approve" });
+
+      // The review runs; its blocking finding would need the verifier, but the run reached the new limit first.
+      const again = await driver.drive(run.id);
+
+      expect(again).toEqual({ kind: "parked", state: "needs_human", reason: "budget reached: $8.50 of $8.00 (builder $5.00 over 1 round, reviews $2.50, planning $1.00)" });
+      expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder", "reviewer-code"]);
+      expect(store.getRun(run.id)).toMatchObject({ state: "needs_human", parked_from: "review" });
+    });
+
+    it("parks a run whose current round reaches budget.round_usd, counting each round from its move into build", async () => {
+      const { driver, store, fake, ctx } = budgetSetup(
+        [
+          { output: TRIAGE(), costUsd: 0.5 },
+          { ...buildStep("broken"), costUsd: 3.5 },
+          { ...buildStep("fixed"), costUsd: 3.2 },
+          { role: "reviewer-code", output: REVIEW_PASS, costUsd: 0.4 },
+        ],
+        "  round_usd: 3\n",
+      );
+      const run = driver.startRun(12);
+
+      const outcome = await driver.drive(run.id);
+
+      // Round 1 went over in its build, but the failed gate started round 2, whose build ran; its spend stops the review.
+      expect(outcome).toEqual({ kind: "parked", state: "needs_human", reason: "round budget reached: $3.20 of $3.00 (builder $3.20 over 1 round)" });
+      expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder", "builder"]);
+      expect(store.getRun(run.id)).toMatchObject({ parked_from: "review", round: 2 });
+
+      // Resumed as is, it stops again before its next agent turn.
+      resumeRun(ctx, run.id, { to: "review", message: "go on" });
+      const resumed = await driver.drive(run.id);
+      expect(resumed).toMatchObject({ kind: "parked", reason: "round budget reached: $3.20 of $3.00 (builder $3.20 over 1 round)" });
+      expect(fake.calls()).toHaveLength(3);
+
+      // The raise goes to the limit that stopped it: the round's.
+      expect(() => approveRun(ctx, run.id, { budget: 3 })).toThrow(new ServiceError(`Run ${run.id} has spent $3.20 in this round: a budget of $3.00 would stop it again at once.`));
+      expect(approveRun(ctx, run.id, { budget: 5, message: "worth it" })).toMatchObject({ to: "review", budget: { limit: "round", maxUsd: 5 } });
+      const raised = await driver.drive(run.id);
+
+      expect(raised).toMatchObject({ kind: "parked", state: "needs_human" });
+      expect(store.getRun(run.id)).toMatchObject({ waiting_gate: "review" });
+      expect(fake.calls().map((c) => c.role)).toEqual(["triage", "builder", "builder", "reviewer-code"]);
+    });
+  });
+});

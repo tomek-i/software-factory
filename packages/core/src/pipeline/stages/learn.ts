@@ -4,6 +4,7 @@ import { isBlocking, isTrustedIssue, parseLessons, REVIEW_LENSES, type Gate, typ
 import { permissionProfile, renderTask, rolePrompt, writeRoleFiles } from "../../agents/prompts.js";
 import { runTurn, type TurnResult } from "../../agents/turn.js";
 import type { Run } from "../../store/store.js";
+import { budgetReason } from "../budget.js";
 import { afterTriage, approveTarget, clip, readReview, readValid, reviewPath, verdictPath } from "../shared.js";
 import type { StageContext, StepResult } from "./context.js";
 
@@ -30,6 +31,9 @@ export async function learn(
     ctx.move(run, "done", "nothing to learn: one round, no failed checks or blocking findings, no human stepped in");
     return undefined;
   }
+  // The PR is merged: a run over its budget is not parked for a human, it only goes without lessons.
+  const reached = ctx.budgetReached(run);
+  if (reached) return skipLessons(ctx, run, budgetReason(reached));
   let turn: TurnResult<"learn">;
   try {
     turn = await learner(run, worth);

@@ -7,7 +7,7 @@ function fileList(files: string[], style: Style): string {
   return files.length ? files.map((f) => `  ${style.detail(f)}`).join("\n") : "  (none)";
 }
 
-function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, questions, agents }: RunOverview, style: Style): string {
+function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, budgetReached, questions, agents }: RunOverview, style: Style): string {
   const lines = [`Run ${style.detail(run.id)}`, `  state:   ${style.state(run.state)}`];
   if (run.waiting_gate) lines.push(`  waiting: ${style.attention(`${run.waiting_gate} gate`)}`);
   // Times merging the default branch sent the run back to the builder, apart from review rounds (loops.max_resyncs).
@@ -23,6 +23,15 @@ function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFee
       "",
       style.attention(`Issue #${run.issue_number} was closed on GitHub, so this work may be done elsewhere.`),
       style.hint(`\`factory cancel ${run.id}\` also closes PR #${issueClosed.pr} and deletes its branch.`),
+    );
+  }
+  if (budgetReached) {
+    lines.push(
+      "",
+      style.attention(budgetReached.reason),
+      style.hint(
+        `Raise it for this run with \`factory approve ${run.id} --budget <usd>\`, or resume it as is with \`factory resume\`, which stops it again before its next agent turn.`,
+      ),
     );
   }
   // Before anything else: this is what the merge gate asks about.

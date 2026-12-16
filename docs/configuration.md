@@ -21,6 +21,7 @@ The web app's [Settings screen](web-mode.md#settings) shows every setting and sa
 | [`hard_rules`](#hard_rules) | Changes that always stop for you |
 | [`merge`](#merge) | How and when the PR is merged |
 | [`loops`](#loops) | How often a run may go back to an earlier stage |
+| [`budget`](#budget) | What a run's agents may spend before it stops for you |
 | [`reviews`](#reviews) | Which review lenses run |
 | [`security`](#security) | The deep security scan of each change, and `factory audit` |
 | [`models`](#models) | Which model and effort each agent uses |
@@ -115,6 +116,24 @@ A loop sends a run back to an earlier stage. Each has a cap; at the cap the run 
 | `max_build_iterations` | 5 | failed checks sending the build back |
 | `max_review_rounds` | 3 | confirmed review findings sending the build back |
 | `max_resyncs` | 3 | the merge stage sending the build back: conflicts, failed re-checks, open feedback with `fix` |
+
+## budget
+
+What a run's agents may spend, in USD, before the run stops for you.
+Both are unset by default: no limit.
+
+| Setting | Default | Limits |
+|---|---|---|
+| `run_usd` | unset | what all of the run's agent turns cost together |
+| `round_usd` | unset | what the current round's agent turns cost |
+
+- Try 3 to 5 times your median run cost, which `factory cost` shows.
+- The cost is what Claude Code reports for each agent turn, as `factory cost` sums it.
+- A round starts when the run moves into build: its first build, or a loop or a human sending it back there.
+  Resuming a run that stopped in build carries on the same round.
+  Before the first build, the planning turns (triage, refine, the spec critic) are the current round.
+- The deep security scan (`security.scan_when`) runs outside the agents the factory counts, so its cost is not in either limit.
+- When and how a run stops at its budget: [Pipeline: Budget](pipeline.md#budget).
 
 ## builder
 

@@ -29,6 +29,7 @@ export { CHECK_SLOT_LEASE_MS, CHECK_SLOT_WAIT_FILE, checkSlotsDir, checkSlotWait
 export * from "./machine.js";
 export * from "./github/port.js";
 export * from "./pipeline/driver.js";
+export { budgetLimits, budgetReason, roundStarts, runSpend, spendOf, type BudgetLimit, type BudgetLimits, type BudgetReached, type Spend } from "./pipeline/budget.js";
 export * from "./pipeline/reconcile.js";
 export * from "./pipeline/cleanup.js";
 export * from "./github/media.js";

@@ -449,6 +449,28 @@ describe("runs", () => {
     );
 
     it(
+      "says a run stopped at its budget, and approves it on with a raised budget",
+      async () => {
+        const { s, run, app, base } = waiting({ parked_from: "build" }, "budget reached: $2.00 of $1.50 (planning $2.00)", {
+          budget: { limit: "run", spentUsd: 2, maxUsd: 1.5, spend: {} },
+        });
+        const triage = s.store.startAgentRun({ run_id: run.id, role: "triage", model: "sonnet", session_id: null, log_dir: "/logs" });
+        s.store.finishAgentRun(triage.id, { status: "ok", cost_usd: 2 });
+        const shown = { state: "needs_human" };
+
+        expect((await call(app, "GET", base)).json().run).toMatchObject({ budgetReached: { limit: "run", spentUsd: 2, maxUsd: 1.5 } });
+        expect((await call(app, "POST", `${base}/approve`, { ...shown, budget: "4" })).json()).toEqual({ error: "budget must be a positive number." });
+        expect((await call(app, "POST", `${base}/approve`, { ...shown, budget: 1.9 })).json().error).toBe(`Run ${run.id} has spent $2.00: a budget of $1.90 would stop it again at once.`);
+
+        const approved = await call(app, "POST", `${base}/approve`, { ...shown, budget: 4 });
+
+        expect(approved.json()).toMatchObject({ run: { state: "build" }, to: "build", budget: { limit: "run", maxUsd: 4 } });
+        expect(s.store.listEvents(run.id).at(-1)?.data).toMatchObject({ raisedBudget: { run_usd: 4 } });
+      },
+      GIT_TEST_TIMEOUT,
+    );
+
+    it(
       "resumes a run waiting at a gate to an earlier stage with fresh loops, through the same checks as the other actions",
       async () => {
         const { s, run, app, base } = waiting({ parked_from: "review", waiting_gate: "review", review_rounds: 2, build_iterations: 1 }, "review round cap reached (3)");

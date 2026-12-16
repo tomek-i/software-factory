@@ -12,6 +12,7 @@
  * - exec:   commands run in the cwd (e.g. git commit/push)
  * - output: written to the "Output file:" named in the task on stdin; {{HEAD}} becomes HEAD's sha
  * - stream: name of a fixture in fixtures/streams, replayed on stdout with {{SESSION_ID}}, {{CWD}} and {{ADD_DIR}} (the first --add-dir) filled in
+ * - costUsd: the total_cost_usd the stream's result reports, instead of the fixture's
  *
  * Every invocation is appended to FAKE_CLAUDE_LOG as one JSON line for assertions.
  */
@@ -100,8 +101,9 @@ if (step.output !== undefined) {
 const stream = readFileSync(join(here, "fixtures", "streams", `${step.stream ?? "success"}.jsonl`), "utf8");
 // Paths go inside JSON strings, so their backslashes are escaped.
 const inJson = (path) => JSON.stringify(path).slice(1, -1);
+const costed = step.costUsd === undefined ? stream : stream.replaceAll(/"total_cost_usd":[0-9.]+/g, `"total_cost_usd":${step.costUsd}`);
 process.stdout.write(
-  stream
+  costed
     .replaceAll("{{SESSION_ID}}", sessionId)
     .replaceAll("{{CWD}}", inJson(process.cwd()))
     .replaceAll("{{ADD_DIR}}", inJson(flag("--add-dir") ?? "")),

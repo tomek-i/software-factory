@@ -66,6 +66,8 @@ export interface RunRow {
   resumeTargets: RunState[];
   /** The loop cap that stopped it, e.g. "review round cap reached (3)". */
   capReached?: string;
+  /** The budget that stopped it, in USD: the run's or its current round's. */
+  budgetReached?: { limit: "run" | "round"; spentUsd: number; maxUsd: number };
   /** What it waits on that the builder could fix. */
   failure?: WaitingFailure;
   /** Its issue was closed on GitHub while its PR is open; cancelling closes the PR too. */
@@ -423,7 +425,7 @@ export const api = {
   backlog: (project: string) => request<Backlog>("GET", `${projectPath(project)}/issues`),
   sync: (project: string) => request<SyncResult>("POST", `${projectPath(project)}/sync`),
   queue: (project: string, issue: number, queued: boolean) => request<object>("POST", `${projectPath(project)}/issues/${issue}/${queued ? "queue" : "unqueue"}`),
-  approve: (run: RunRow, message?: string) => request<object>("POST", runPath(run, "approve"), { ...shown(run), message }),
+  approve: (run: RunRow, message?: string, budget?: number) => request<object>("POST", runPath(run, "approve"), { ...shown(run), message, budget }),
   reject: (run: RunRow, message: string) => request<object>("POST", runPath(run, "reject"), { ...shown(run), message }),
   resume: (run: RunRow, to: RunState, message: string, resetLoops: boolean) =>
     request<object>("POST", runPath(run, "resume"), { ...shown(run), to, message, resetLoops }),

@@ -79,6 +79,13 @@ loops:
   max_critic_rounds: 2
   max_resyncs: 3        # merge attempts sent back to the builder: conflicts, failed re-checks, open feedback
 
+# What a run's agents may spend, in USD, before it stops for you; no limit while unset. Checked
+# before each agent turn, so the turn that goes over still finishes. A round counts from the run's
+# latest move into build. Try 3 to 5 times the median run cost that factory cost shows.
+# budget:
+#   run_usd: 15
+#   round_usd: 7
+
 # When a run comes back to the builder, it starts a fresh session with a summary of its earlier
 # work and why it is back. true resumes the earlier session instead, which re-reads all of it.
 builder:

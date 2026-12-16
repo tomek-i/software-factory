@@ -268,7 +268,21 @@ async function driveAndReport(
 /** What `factory status` says a run waits on. */
 function waitingCell(run: Run, waiting: Waiting): string {
   // A closed issue outranks the gate: the work may be done elsewhere (see `factory show`).
-  return [run.waiting_gate, waiting.issueClosed ? "issue closed" : undefined, waiting.checkSlot ? "waiting for a check slot" : undefined].filter(Boolean).join(", ");
+  return [
+    run.waiting_gate,
+    waiting.budgetReached ? `${waiting.budgetReached.limit === "run" ? "budget" : "round budget"} reached` : undefined,
+    waiting.issueClosed ? "issue closed" : undefined,
+    waiting.checkSlot ? "waiting for a check slot" : undefined,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** `--budget`: a positive amount of USD, with or without the dollar sign. */
+function parseBudget(value: string): number {
+  const amount = Number(value.trim().replace(/^\$/, ""));
+  if (!value.trim() || !Number.isFinite(amount) || amount <= 0) throw new CliError(`--budget wants a positive amount of USD, e.g. --budget 20 (got "${value}").`);
+  return amount;
 }
 
 /** `factory status`: one line per run, after finishing runs whose PR was merged or closed on GitHub. */
@@ -394,18 +408,24 @@ async function continueRun(ctx: ServiceContext, run: Run, to: RunState, done: st
   return (await driveAndReport(ctx, issue, {}, deps)).message;
 }
 
-/** `factory approve <run>`: let a run waiting at a gate continue, and keep driving it unless --no-run. */
+/**
+ * `factory approve <run>`: let a run waiting at a gate continue, or with --budget one that stopped at
+ * its budget, and keep driving it unless --no-run.
+ */
 export async function runApprove(
   cwd: string,
   ref: string,
-  options: { message?: string; run?: boolean },
+  options: { message?: string; budget?: string; run?: boolean },
   deps: RunDeps = {},
 ): Promise<string> {
   return withProjectAsync(
     cwd,
     async (ctx) => {
-      const { run, gate, to } = approveRun(ctx, ref, options, deps.run);
-      const done = `Approved the ${gate} gate of ${run.id}; it moves to ${to}.`;
+      const budget = options.budget === undefined ? undefined : parseBudget(options.budget);
+      const { run, gate, to, budget: raised } = approveRun(ctx, ref, { message: options.message, budget }, deps.run);
+      const done = raised
+        ? `Raised the ${raised.limit === "run" ? "budget" : "round budget"} of ${run.id} to $${raised.maxUsd.toFixed(2)}; it moves to ${to}.`
+        : `Approved the ${gate} gate of ${run.id}; it moves to ${to}.`;
       return continueRun(ctx, run, to, done, options, deps);
     },
     deps.run,

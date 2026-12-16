@@ -18,6 +18,8 @@ export interface FakeStep {
   output?: string;
   exitCode?: number;
   sleepMs?: number;
+  /** What the agent's result says it cost (total_cost_usd), instead of the stream fixture's. */
+  costUsd?: number;
 }
 
 /** A review that passes with no findings. */

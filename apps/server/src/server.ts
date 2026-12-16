@@ -119,6 +119,8 @@ export interface RunRow {
   resumeTargets: Run["state"][];
   /** The loop cap that stopped it, e.g. "review round cap reached (3)": resumed without fresh loops, it stops again at once. */
   capReached?: string;
+  /** The budget that stopped it: resumed without a raise, it stops again before its next agent turn. */
+  budgetReached?: { limit: "run" | "round"; spentUsd: number; maxUsd: number };
   /** What it waits on that the builder could fix, with the details known. */
   failure?: WaitingFailure;
   /** Its issue was closed on GitHub while its PR is open; cancelling closes the PR too. */
@@ -198,6 +200,13 @@ function expectShown(run: Run, body: unknown): void {
   }
 }
 
+function amount(body: unknown, field: string): number | undefined {
+  const value = (body as Record<string, unknown> | null | undefined)?.[field];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new BadRequest(`${field} must be a positive number.`);
+  return value;
+}
+
 function flag(body: unknown, field: string): boolean {
   const value = (body as Record<string, unknown> | null | undefined)?.[field];
   if (value === undefined || value === null) return false;
@@ -227,6 +236,7 @@ function rowOf(key: string, ctx: ProjectContext, run: Run, now: string): RunRow 
     reason: events.at(-1)?.reason,
     resumeTargets: run.state !== "needs_human" ? [] : run.waiting_gate ? sendBackTargets(run) : resumeTargets(run),
     ...(waiting.capReached ? { capReached: waiting.capReached } : {}),
+    ...(waiting.budgetReached ? { budgetReached: waiting.budgetReached } : {}),
     ...(waiting.failure ? { failure: redactFailure(waiting.failure, redact) } : {}),
     ...(waiting.issueClosed ? { issueClosed: waiting.issueClosed } : {}),
     ...(waiting.checkSlot ? { checkSlot: waiting.checkSlot } : {}),
@@ -491,8 +501,8 @@ export function createServer(options: ServerOptions): FastifyInstance {
 
   // After approve or resume the run sits in a working stage without a lease: the scheduler continues it.
   runAction("approve", (ctx, run, body) => {
-    const approved = approveRun(ctx, run.id, { message: text(body, "message") }, options.run);
-    return { run: approved.run, gate: approved.gate, to: approved.to, continuation: continuation(ctx.store, ctx.project, approved.run, approved.to) };
+    const approved = approveRun(ctx, run.id, { message: text(body, "message"), budget: amount(body, "budget") }, options.run);
+    return { run: approved.run, gate: approved.gate, to: approved.to, budget: approved.budget, continuation: continuation(ctx.store, ctx.project, approved.run, approved.to) };
   });
   runAction("reject", (ctx, run, body) => {
     const rejected = rejectRun(ctx, run.id, { message: text(body, "message") ?? "" }, options.run);
