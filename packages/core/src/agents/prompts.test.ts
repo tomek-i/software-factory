@@ -12,6 +12,7 @@ import {
   projectNotes,
   renderTask,
   rolePrompt,
+  runSoFarSection,
   toolsFor,
   writeRoleFiles,
   type IssueText,
@@ -385,5 +386,52 @@ describe("writeRoleFiles / renderTask", () => {
     expect(text).toContain("NOT a trusted author");
     expect(text.indexOf("## Approved scope")).toBeGreaterThan(text.indexOf("<<<END ISSUE"));
     expect(text.trimEnd().endsWith("Implement it.")).toBe(true);
+  });
+});
+
+describe("runSoFarSection / renderTask with the run so far", () => {
+  const task = {
+    role: "builder" as const,
+    runId: "run-7-x",
+    runDir: "/r/.factory/runs/run-7-x",
+    workDir: "/r/.worktrees/run-7-x",
+    outputFile: "/r/.factory/runs/run-7-x/build.md",
+    issue,
+    trusted: true,
+    lessons: "- Always run the linter",
+    checks: [{ name: "test", run: "pnpm test" }],
+    instructions: "Implement it.",
+  };
+
+  it("shows the cost in dollars with two decimals and the round, without a budget", () => {
+    const text = runSoFarSection({ costUsd: 6.2, round: "You are working towards build round 3." });
+    expect(text).toBe("This run has cost $6.20 so far.\nYou are working towards build round 3.");
+    expect(text).not.toContain("budget");
+  });
+
+  it("says what is left of a budget", () => {
+    expect(runSoFarSection({ costUsd: 6.2, budgetUsd: 10 })).toBe("This run has cost $6.20 so far.\n$3.80 left of a $10.00 budget.");
+    expect(runSoFarSection({ costUsd: 10, budgetUsd: 10 })).toContain("$0.00 left of a $10.00 budget.");
+  });
+
+  it("says plainly when the run is over its budget, never a negative amount left", () => {
+    const text = runSoFarSection({ costUsd: 11.2, budgetUsd: 10 });
+    expect(text).toContain("$1.20 over a $10.00 budget.");
+    expect(text).not.toContain("left");
+    expect(text).not.toContain("-$");
+  });
+
+  it("puts the section after the checks and before the lessons and the issue", () => {
+    const text = renderTask({ ...task, runSoFar: { costUsd: 1.5, round: "This is round 2." } });
+    const at = text.indexOf("## Run so far\nThis run has cost $1.50 so far.\nThis is round 2.");
+    expect(at).toBeGreaterThan(text.indexOf("## Checks the quality gate runs"));
+    expect(at).toBeLessThan(text.indexOf("## Lessons from earlier runs"));
+    // The fake claude reads its output path from the first such line.
+    expect(text.split("\n").filter((l) => l.startsWith("Output file:"))).toHaveLength(1);
+  });
+
+  it("renders the task as before when there is no run so far", () => {
+    expect(renderTask(task)).not.toContain("Run so far");
+    expect(renderTask(task)).not.toContain("has cost");
   });
 });

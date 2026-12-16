@@ -11,6 +11,8 @@ factory lessons reject 5 -m "why"  # never apply this lesson; -m is optional
 ## Proposed lessons
 
 - `.factory/lessons.md` is put in front of every agent's task as "Lessons from earlier runs".
+- Before it, every agent's task has a "Run so far" section: what the run's agents have cost so far, and its round against the loop caps.
+- Those numbers come from the store, never from files in the worktree or the run folder.
 - `factory init` writes the file.
 - After a run with something to learn from, the learner proposes lessons.
 - `factory status` says when some are waiting (`3 lessons waiting: factory lessons`).

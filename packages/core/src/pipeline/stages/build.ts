@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isTrustedIssue, pullRequestTitleProblem } from "@factory/shared";
-import { permissionProfile, renderTask, rolePrompt, writeRoleFiles } from "../../agents/prompts.js";
+import { permissionProfile, renderTask, rolePrompt, runSoFarSection, writeRoleFiles } from "../../agents/prompts.js";
 import { runTurn } from "../../agents/turn.js";
 import { scanSecrets } from "../../gate/gate.js";
 import { branchName, createWorktree, gitEvidence, snapshot, type GitEvidence, type Worktree } from "../../git/worktrees.js";
@@ -37,6 +37,7 @@ export async function build(ctx: StageContext, run: Run): Promise<StepResult> {
         runDir: dir,
         workDir: worktree.path,
         outputFile,
+        runSoFar: ctx.runSoFar(run, "builder"),
         issue: ctx.issueText(issue),
         trusted: isTrustedIssue(ctx.deps.config, issue),
         lessons: ctx.lessons(),
@@ -115,6 +116,7 @@ function publish(ctx: StageContext, worktree: Worktree, title: string, issue: Is
 function builderFollowUp(ctx: StageContext, run: Run, outputFile: string): string {
   const parts = followUpReasons(ctx, run);
   if (parts.length === 0) parts.push("Continue where you stopped and finish the hand-over.");
+  parts.push("", "## Run so far", runSoFarSection(ctx.runSoFar(run, "builder")));
   parts.push("", `Output file: \`${outputFile}\``);
   return parts.join("\n").trim() + "\n";
 }

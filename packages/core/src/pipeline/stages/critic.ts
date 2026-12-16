@@ -107,6 +107,7 @@ function criticTurn(ctx: StageContext, run: Run, round: number): Promise<TurnRes
         runDir: dir,
         workDir: root,
         outputFile,
+        runSoFar: ctx.runSoFar(run, "critic"),
         issue: ctx.issueText(issue),
         trusted: isTrustedIssue(ctx.deps.config, issue),
         lessons: ctx.lessons(),

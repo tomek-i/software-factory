@@ -163,6 +163,7 @@ export async function learnerTurn(ctx: StageContext, run: Run, worth: string[]):
         runDir: dir,
         workDir: cwd,
         outputFile,
+        runSoFar: ctx.runSoFar(run, "learner"),
         issue: ctx.issueText(issue),
         trusted: isTrustedIssue(ctx.deps.config, issue),
         lessons: ctx.lessons(),

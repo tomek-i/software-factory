@@ -49,6 +49,7 @@ export async function refine(ctx: StageContext, run: Run): Promise<StepResult> {
         runDir: dir,
         workDir: root,
         outputFile,
+        runSoFar: ctx.runSoFar(run, "refine"),
         issue: ctx.issueText(issue),
         trusted: isTrustedIssue(ctx.deps.config, issue),
         lessons: ctx.lessons(),
