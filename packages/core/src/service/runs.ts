@@ -274,7 +274,16 @@ export function resumeRun(
  * GitHub refuses the edit this throws, and the run keeps waiting. Nothing after the edit asks
  * GitHub, so a failure can't leave the answer added while the run still waits for it.
  */
-export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: string }, deps: ServiceDeps = {}): { run: Run } {
+export function answerRun(
+  ctx: ServiceContext,
+  ref: string,
+  options: {
+    answer?: string;
+    /** Where the answer came from, for the run's event; the web by default. */
+    source?: string;
+  },
+  deps: ServiceDeps = {},
+): { run: Run } {
   const { store, project } = ctx;
   const target = findRun(store, project, ref);
   const waiting = (run: Run) => {
@@ -293,7 +302,8 @@ export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: 
     const { number, title, state, author, labels, label_colors, url, gh_updated_at } = issue;
     store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
   }
-  const reason = answer ? "triage again: answered from the web" : "triage again from the web";
+  const source = options.source ?? "from the web";
+  const reason = answer ? `triage again: answered ${source}` : `triage again ${source}`;
   new RunMachine(store, trustedConfig(project, ctx.config, deps.run)).transition(target.id, "triage", { reason });
   return { run: store.getRun(target.id)! };
 }

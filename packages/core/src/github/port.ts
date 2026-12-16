@@ -35,6 +35,8 @@ export interface GithubPort {
    * factory's own comments count.
    */
   findComment(issueNumber: number, marker: string): number | undefined;
+  /** Every comment on the issue, oldest first. Their text is untrusted data. */
+  issueComments(issueNumber: number): IssueComment[];
   /** Replace a comment's body. */
   editComment(commentId: number, body: string): void;
   /** A comment's current body. */
@@ -111,6 +113,23 @@ export interface GithubPort {
    */
   dismissCodeScanningAlert(alert: number, reason: DismissReason, comment: string): void;
 }
+
+/** A comment on an issue. */
+export interface IssueComment {
+  /** Its author's login; "ghost" for a deleted account. */
+  author: string;
+  body: string;
+  /** When GitHub says it was posted, as an ISO date. */
+  createdAt: string;
+  /**
+   * It starts with the factory's hidden marker (`factoryComment`, or refine's spec marker): the
+   * factory's own questions, whichever account posted them.
+   */
+  factory: boolean;
+}
+
+/** The start every hidden marker the factory puts on a comment shares. */
+export const FACTORY_MARKER_PREFIX = "<!-- factory:";
 
 /** A review the factory leaves on a PR: a body and comments on lines of the change. */
 export interface PullRequestReview {
@@ -342,6 +361,29 @@ export function ghPort(project: Project, run: CommandRunner = runCommand): Githu
       const id = typeof url === "string" ? /#issuecomment-(\d+)$/.exec(url)?.[1] : undefined;
       if (!id) throw new GithubError(`gh issue view returned a comment without its id: ${String(url).slice(0, 200)}`);
       return Number(id);
+    },
+    issueComments(issueNumber) {
+      const out = gh(["issue", "view", String(issueNumber), "-R", repo, "--json", "comments"]);
+      let comments: unknown;
+      try {
+        comments = (JSON.parse(out) as { comments?: unknown }).comments;
+        if (!Array.isArray(comments)) throw new Error("no comments");
+      } catch {
+        throw new GithubError(`gh issue view returned unexpected output: ${out.slice(0, 200) || "(empty)"}`);
+      }
+      return (comments as Record<string, unknown>[]).map((c) => {
+        const author = c.author as { login?: unknown } | null | undefined;
+        const createdAt = c.createdAt;
+        if (typeof c.body !== "string" || typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) {
+          throw new GithubError(`gh issue view returned an unexpected comment: ${JSON.stringify(c).slice(0, 200)}`);
+        }
+        return {
+          author: typeof author?.login === "string" && author.login ? author.login : "ghost",
+          body: c.body,
+          createdAt,
+          factory: c.body.trimStart().startsWith(FACTORY_MARKER_PREFIX),
+        };
+      });
     },
     editComment(commentId, body) {
       // From a file, like a PR description: a long comment can exceed the Windows command-line limit.

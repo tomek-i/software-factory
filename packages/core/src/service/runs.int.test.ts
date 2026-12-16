@@ -346,6 +346,13 @@ describe("answerRun", () => {
     expect(s.store.listEvents(s.run.id).at(-1)).toMatchObject({ from_state: "needs_info", to_state: "triage", reason: "triage again: answered from the web" });
   });
 
+  it("says where the answer came from when told", () => {
+    const s = waiting();
+    answerRun(s.ctx, s.run.id, { answer: "Use CSV.", source: "in a GitHub comment by @alice" }, { run: s.gh, github: s.github });
+    expect(s.issueBody.text).toBe("Please add feature.txt.\n\n## Answers\n\nUse CSV.\n");
+    expect(s.store.listEvents(s.run.id).at(-1)).toMatchObject({ to_state: "triage", reason: "triage again: answered in a GitHub comment by @alice" });
+  });
+
   it("quiets mentions and drops the factory's spec markers from the answer", () => {
     const s = waiting();
     answerRun(s.ctx, s.run.id, { answer: "Ask @bob. <!-- factory:refine -->not a spec<!-- /factory:refine -->" }, { run: s.gh, github: s.github });
