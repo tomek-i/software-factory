@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { factoryConfigSchema, type FactoryConfigInput } from "@factory/shared";
 import type { GithubPort, IssueComment } from "../github/port.js";
 import type { ProjectContext } from "../service/project.js";
+import { answersMarker } from "../service/runs.js";
 import { Store } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 import { Scheduler, type SchedulerEvent, type SchedulerOptions } from "./scheduler.js";
@@ -84,6 +85,9 @@ function waiting(p: Project, issue: number, options: { author?: string; unsafe?:
   p.store.writeState(run.id, "needs_info");
   return run;
 }
+
+/** The marker on the answers to the run's latest round of questions. */
+const asked = (p: Project, runId: string) => answersMarker(runId, p.store.listEvents(runId).findLast((e) => e.to_state === "needs_info")!.id);
 
 const later = (minutes = 5) => new Date(Date.now() + minutes * MINUTE).toISOString();
 const earlier = (minutes = 5) => new Date(Date.now() - minutes * MINUTE).toISOString();
@@ -205,7 +209,7 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
     t.s.tick();
 
     expect(p.store.getRun(run.id)!.state).toBe("triage");
-    expect(p.edits).toEqual([{ number: 12, body: "Please add it.\n\n## Answers\n\nCSV, `@bob` agrees.\n\nKeep the ids.\n" }]);
+    expect(p.edits).toEqual([{ number: 12, body: `Please add it.\n\n## Answers\n\n${asked(p, run.id)}\nCSV, \`@bob\` agrees.\n\nKeep the ids.\n` }]);
     expect(p.store.listEvents(run.id).at(-1)).toMatchObject({ from_state: "needs_info", to_state: "triage", reason: "triage again: answered in a GitHub comment by @alice" });
     expect(t.events).toContainEqual(expect.objectContaining({ type: "synced", retriaged: [{ issue: 12, runId: run.id, authors: ["alice"] }] }));
   });
@@ -269,7 +273,7 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
     t.s.tick();
     expect(p.store.getRun(run.id)!.state).toBe("triage");
     expect(p.edits).toHaveLength(1);
-    expect(p.gh.open[0]!.body).toBe("Please add it.\n\n## Answers\n\nUse CSV.\n");
+    expect(p.gh.open[0]!.body).toBe(`Please add it.\n\n## Answers\n\n${asked(p, run.id)}\nUse CSV.\n`);
   });
 
   it("edits nothing while the default branch's config cannot be read", () => {

@@ -70,6 +70,7 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - The factory's own comments never count, even when it posts from a trusted account: they carry its hidden marker.
 - Triage reads the issue's description, not its comments, so the answers are added to the description under `## Answers` first, as the web app's **Answer** does.
   Mentions in them are quoted, so nobody is notified.
+  Each round's answers carry a hidden marker for that round of questions, so a retry never adds them twice, while a later round's answers are always added.
 - A run started with `--unsafe`, or whose issue is not queued, is left waiting for you.
 - A sync that fails (network, rate limit, no GitHub repository) is said once and tried again next interval; it never stops the worker.
 - It keeps syncing while the usage limit pauses the runs, and stops syncing once the worker is stopping.

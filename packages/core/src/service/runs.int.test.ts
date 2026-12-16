@@ -12,6 +12,7 @@ import { runCommand, type CommandRunner } from "../util/exec.js";
 import { ServiceError } from "./errors.js";
 import {
   answerRun,
+  answersMarker,
   approveRun,
   cancelRun,
   continuation,
@@ -351,6 +352,32 @@ describe("answerRun", () => {
     answerRun(s.ctx, s.run.id, { answer: "Use CSV.", source: "in a GitHub comment by @alice" }, { run: s.gh, github: s.github });
     expect(s.issueBody.text).toBe("Please add feature.txt.\n\n## Answers\n\nUse CSV.\n");
     expect(s.store.listEvents(s.run.id).at(-1)).toMatchObject({ to_state: "triage", reason: "triage again: answered in a GitHub comment by @alice" });
+  });
+
+  it("adds each round's answers, even one like an earlier round's, but one round's only once", () => {
+    const s = waiting();
+    const ask = () => {
+      s.store.appendEvent(s.run.id, "triage", "needs_info", "questions");
+      s.store.writeState(s.run.id, "needs_info");
+      return answersMarker(s.run.id, s.store.listEvents(s.run.id).at(-1)!.id);
+    };
+    const first = ask();
+    answerRun(s.ctx, s.run.id, { answer: "Yes, use CSV." }, { run: s.gh, github: s.github });
+    // Later rounds answered with a prefix of the first answer, then with the same text again.
+    const second = ask();
+    answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
+    const third = ask();
+    answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
+    expect(s.issueBody.text).toBe(
+      `Please add feature.txt.\n\n## Answers\n\n${first}\nYes, use CSV.\n\n## Answers\n\n${second}\nYes\n\n## Answers\n\n${third}\nYes\n`,
+    );
+    expect(s.issueBody.edits).toBe(3);
+
+    // The same round again, as when its move failed after the edit: not added twice.
+    s.store.writeState(s.run.id, "needs_info");
+    answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
+    expect(s.issueBody.edits).toBe(3);
+    expect(s.store.getRun(s.run.id)!.state).toBe("triage");
   });
 
   it("quiets mentions and drops the factory's spec markers from the answer", () => {

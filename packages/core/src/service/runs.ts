@@ -273,8 +273,9 @@ export function resumeRun(
  * in the seconds between that fetch and the edit is lost, as GitHub has no conditional edit. If
  * GitHub refuses the edit this throws, and the run keeps waiting. The trusted config is read and the
  * lease checked before the edit, so only a run moved concurrently can fail the move after it (and
- * that run no longer waits). Should the move fail anyway, a retry finds the same answer already in the
- * body and does not add it again; the answering worker retries every poll interval, so this matters.
+ * that run no longer waits). Should the move fail anyway, a retry finds this round's answers already
+ * in the body (`answersMarker`) and does not add them again; the answering worker retries every poll
+ * interval, so this matters.
  */
 export function answerRun(
   ctx: ServiceContext,
@@ -309,11 +310,13 @@ export function answerRun(
     waiting(current);
     leased(current);
     const issue = store.getIssue(project.id, target.issue_number)!;
-    const section = `## Answers\n\n${answer}`;
-    // Already there: an earlier try edited the body but did not move the run, or another worker
-    // answered the same comments. Adding it again would only repeat it.
-    if (!issue.body.includes(section)) {
-      const body = `${issue.body.trimEnd()}\n\n${section}\n`;
+    // The answers to this round of questions, marked with the event that asked them: an earlier
+    // try may have edited the body without moving the run, or another worker answered the same
+    // comments. Only this round's marker counts, so an answer like an earlier round's is still added.
+    const round = store.listEvents(target.id).findLast((e) => e.to_state === "needs_info")?.id;
+    const marker = round === undefined ? undefined : answersMarker(target.id, round);
+    if (!marker || !issue.body.includes(marker)) {
+      const body = `${issue.body.trimEnd()}\n\n## Answers\n\n${marker ? `${marker}\n` : ""}${answer}\n`;
       (deps.github ?? ghPort(project, deps.run)).editIssueBody(target.issue_number, body);
       const { number, title, state, author, labels, label_colors, url, gh_updated_at } = issue;
       store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
@@ -323,6 +326,14 @@ export function answerRun(
   const reason = answer ? `triage again: answered ${source}` : `triage again ${source}`;
   machine.transition(target.id, "triage", { reason });
   return { run: store.getRun(target.id)! };
+}
+
+/**
+ * Hidden marker on the answers added for one round of a run's questions, `round` being the id of the
+ * event that moved the run into `needs_info`. GitHub doesn't show it.
+ */
+export function answersMarker(runId: string, round: number): string {
+  return `<!-- factory:answers:${runId}:${round} -->`;
 }
 
 /** What happened to the screenshots release of a run that ended. */
