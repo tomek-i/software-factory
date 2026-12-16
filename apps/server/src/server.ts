@@ -123,6 +123,8 @@ export interface RunRow {
   failure?: WaitingFailure;
   /** Its issue was closed on GitHub while its PR is open; cancelling closes the PR too. */
   issueClosed?: { pr: number };
+  /** At the quality gate, waiting for a check slot: every one on the machine is taken. */
+  checkSlot?: { since: string };
 }
 
 /** The required checks that failed on a run's PR, for the page that lets a human act on them. */
@@ -227,6 +229,7 @@ function rowOf(key: string, ctx: ProjectContext, run: Run, now: string): RunRow 
     ...(waiting.capReached ? { capReached: waiting.capReached } : {}),
     ...(waiting.failure ? { failure: redactFailure(waiting.failure, redact) } : {}),
     ...(waiting.issueClosed ? { issueClosed: waiting.issueClosed } : {}),
+    ...(waiting.checkSlot ? { checkSlot: waiting.checkSlot } : {}),
   };
 }
 

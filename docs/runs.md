@@ -32,6 +32,24 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - Once your usage limit is hit, issues not started yet are left for later (see [The usage limit](#the-usage-limit)).
 - Ctrl+C stops all of them.
 
+## Check slots
+
+- The quality gate's checks of different runs take turns across the whole machine, so two test suites don't slow each other into timeouts.
+- That holds for every factory process on the machine: `factory serve` (and the runs it drives in child processes), `factory work` and `factory run`.
+- By default one run at a time runs its checks.
+  `check_slots` in the machine's `machine.json` allows more (see [Configuration: This machine](configuration.md#this-machine)).
+- This is separate from `concurrency.max_runs` and `--max-runs`, which limit runs per project, not checks per machine.
+- A run waiting for a slot says "waiting for a check slot" in `factory status`, in `factory run`'s output and in the web app's Runs and run detail.
+- The merge stage's run of the checks after merging the default branch waits for a slot the same way.
+- Each slot is a file in `check-slots/` in the factory's data folder (see [Stopping](#stopping)).
+  - Its holder renews it while the checks run.
+  - A holder that was killed frees its slot as soon as its process is seen to be gone, or within a minute at most.
+  - No cleanup by hand is needed.
+- Cancelling or stopping a run stops its wait at once.
+- Not done yet:
+  - A run waiting for its checks, or running them, still takes one of its project's run slots, so it can keep another run's agents from starting.
+  - Starting the app for screenshots and videos (see [Capture](capture.md)) doesn't take a check slot.
+
 ## Working through the queue
 
 `factory work` (and `factory serve`, which runs the same worker) keeps going until you stop it.

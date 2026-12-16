@@ -27,6 +27,7 @@ export async function gate(ctx: StageContext, run: Run): Promise<StepResult> {
     run: ctx.exec,
     events: ctx.deps.events,
     signal: ctx.signal,
+    runDir: dir,
   });
   // The checks are done: nothing changes the worktree between here and the move, so the stage's
   // own checks and the guard's read each fact once. HEAD is the gate's own last read, which it
