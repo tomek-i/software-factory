@@ -283,6 +283,50 @@ describe("inbox", () => {
     await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/approve", body: { state: "needs_human", gate: "triage", message: "looks right" } }]));
   });
 
+  it("shows a paused run as paused, says before and after approving that it stays paused, and continues it from its card", async () => {
+    const pausedAt = new Date().toISOString();
+    server.runs = [runRow({ waitingGate: "merge", reason: "waiting at merge gate: gate is set to human", pausedAt }), runRow({ id: "run-2", issue: 13, state: "needs_info", waitingGate: null, pausedAt })];
+    server.answers.set("/approve", { continuation: "paused" });
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    renderAt("/inbox");
+    const user = userEvent.setup();
+
+    // The card and the run waiting for its author both say so.
+    expect(await screen.findByText(/whatever you decide here, the worker takes it up only once you continue it/)).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/paused by you/)).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Continue run run-1" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /Approve/ }));
+    expect(within(screen.getByRole("form", { name: "Approve" })).getByRole("note").textContent).toMatch(/the run stays paused/);
+    // The server moves it on: its card goes, and the Inbox still says what became of it.
+    server.runs = [runRow({ id: "run-2", issue: 13, state: "needs_info", waitingGate: null, pausedAt })];
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("#12: Approved. It stays paused: the worker takes it up once you continue it."),
+    );
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Continue run run-1" })).toBeNull());
+  });
+
+  it("continues a paused waiting run from its card, and says nothing about a pause for a run that isn't paused", async () => {
+    server.runs = [runRow({ pausedAt: new Date().toISOString() })];
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    server.answers.set("/approve", { continuation: "ready" });
+    renderAt("/inbox");
+    const user = userEvent.setup();
+
+    server.runs = [runRow()];
+    await user.click(await screen.findByRole("button", { name: "Continue run run-1" }));
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/unpause", body: {} }]));
+    await waitFor(() => expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("#12: Continued. It still waits for you."));
+    await waitFor(() => expect(screen.queryByText(/paused by you/)).toBeNull());
+    await user.click(screen.getByRole("button", { name: /Approve/ }));
+    expect(within(screen.getByRole("form", { name: "Approve" })).queryByRole("note")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("#12: Approved."));
+  });
+
   it("rejects only with a reason, and shows the server's refusal", async () => {
     server.runs = [runRow()];
     server.failures.set("/reject", { status: 400, error: "Run run-1 is not waiting at a gate (it is build)." });

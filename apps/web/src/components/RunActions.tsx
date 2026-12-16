@@ -2,7 +2,7 @@ import type { RunState } from "@factory/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Check, ListChecks, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
-import { api, DISMISS_REASONS, type CodeScanningAlert, type DismissReason, type RunChecks, type RunRow } from "../lib/api";
+import { api, DISMISS_REASONS, type CodeScanningAlert, type Continuation, type DismissReason, type RunChecks, type RunRow } from "../lib/api";
 import { COSTLY_TARGETS, failureMessage, TARGET_HELP, webLink } from "../lib/failure";
 import { Button } from "./ui/button";
 import { Input, Select, Textarea } from "./ui/input";
@@ -26,6 +26,12 @@ const DONE: Record<Exclude<Mode, "checks">, (to: RunState | "") => string> = {
   cancel: () => "Cancelled.",
 };
 
+/** Said after a decision on a paused run: the decision is recorded, but nothing drives the run yet. */
+export const STAYS_PAUSED = "It stays paused: the worker takes it up once you continue it.";
+
+/** The decisions a paused run keeps its pause through: the run goes on to a working stage, where the pause holds it. */
+const KEEPS_PAUSE: Mode[] = ["approve", "resume"];
+
 /**
  * The decisions on a run waiting for a human: approve or reject at a gate, send it back to a stage
  * (with the failure it waits on, if any), dismiss a false-positive code scanning alert, cancel.
@@ -43,16 +49,16 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   const [resetLoops, setResetLoops] = useState(!!run.capReached);
   const helpId = useId();
   const act = useMutation({
-    mutationFn: (m: Exclude<Mode, "checks">) => {
+    mutationFn: async (m: Exclude<Mode, "checks">): Promise<{ continuation?: Continuation }> => {
       if (m === "approve") return api.approve(run, message.trim() || undefined);
       if (m === "reject") return api.reject(run, message);
       if (m === "resume") return api.resume(run, to as RunState, message, resetLoops);
       return api.cancel(run, message.trim() || undefined);
     },
-    onSuccess: (_data, m) => {
+    onSuccess: (data, m) => {
       setMode(undefined);
       setMessage("");
-      onDone?.(DONE[m](to));
+      onDone?.(data.continuation === "paused" ? `${DONE[m](to)} ${STAYS_PAUSED}` : DONE[m](to));
       return queryClient.invalidateQueries();
     },
   });
@@ -150,6 +156,11 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   return (
     <form className="space-y-2" onSubmit={submit} aria-label={submitLabel}>
       {mode === "cancel" && closedNote}
+      {run.pausedAt && KEEPS_PAUSE.includes(mode) && (
+        <p className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground" role="note">
+          You paused this run. Your decision is recorded, but the run stays paused: the worker takes it up only once you continue it.
+        </p>
+      )}
       {mode === "resume" && (
         <div className="space-y-1">
           <label className="flex flex-wrap items-center gap-2 text-sm">
@@ -321,7 +332,7 @@ function DismissForm({ run, alert, onCancel, onDone }: { run: RunRow; alert: Cod
     onSuccess: (result) => {
       onDone(
         result.continued
-          ? `Dismissed alert #${alert.number}. ${result.check} passes now, so the run goes back to merge.`
+          ? `Dismissed alert #${alert.number}. ${result.check} passes now, so the run goes back to merge.${result.continuation === "paused" ? ` ${STAYS_PAUSED}` : ""}`
           : `Dismissed alert #${alert.number}. Still failing: ${result.failing.join(", ")}. The run keeps waiting.`,
       );
       return queryClient.invalidateQueries();

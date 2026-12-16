@@ -30,6 +30,10 @@ Runs waiting for the issue's author are listed below them, and pending drafts of
 
 - Click a run's title to open its details before deciding.
 - An approved or resumed run is continued by the worker within a few seconds, as long as its issue is queued.
+- A paused run shows "paused by you", and its card says the worker takes it up only once you continue it.
+  - Approving or sending it back records your decision, says so beforehand, and keeps it paused.
+  - Once its card is gone, the Inbox says what was done, and that the run stays paused.
+  - **Continue** on its card lets the worker take it up again.
 
 What you can do with a waiting run:
 
