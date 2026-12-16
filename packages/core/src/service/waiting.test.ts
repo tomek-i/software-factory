@@ -4,6 +4,7 @@ import type { RunState } from "@factory/shared";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../test/helpers.js";
 import { renderChecks } from "../gate/gate.js";
+import { waitMarker } from "../gate/slots.js";
 import { runDirOf } from "../pipeline/shared.js";
 import { Store } from "../store/store.js";
 import { parkingEvent, waitingOn } from "./waiting.js";
@@ -49,6 +50,23 @@ describe("waitingOn", () => {
     // Without a PR, reconcile cancels the run rather than ask.
     store.writeState(run.id, "needs_human", { pr_number: null });
     expect(waitingOn(store, project, store.getRun(run.id)!).issueClosed).toBeUndefined();
+  });
+
+  it("says a run at the gate or the merge stage waits for a check slot, from its run folder", () => {
+    const { store, project, run } = parkedRun("gate", "x");
+    store.writeState(run.id, "gate");
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeUndefined();
+    const marker = waitMarker(runDirOf(project.repo_path, run.id));
+    marker.start();
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot?.since).toMatch(/^\d{4}-/);
+    store.writeState(run.id, "merge");
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeDefined();
+    // A marker left in any other state is not about now.
+    store.writeState(run.id, "build");
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeUndefined();
+    store.writeState(run.id, "gate");
+    marker.clear();
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeUndefined();
   });
 
   it("names the loop cap that stopped a run", () => {

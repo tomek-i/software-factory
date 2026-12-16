@@ -174,6 +174,7 @@ The model and effort for each agent role and review lens, with overrides by the 
 ## concurrency
 
 - `max_runs` (default 2): how many runs `factory run` drives at once, and how many the worker drives per project.
+- How many runs on the machine run their checks at once is a setting of the machine, not of the repo: see [This machine](#this-machine).
 
 ## trust
 
@@ -206,6 +207,24 @@ Messages by ntfy, Telegram or a webhook when a run needs you, fails or merges.
 No targets by default.
 Tokens come from environment variables, never from this file.
 See [Notifications](notifications.md).
+
+## This machine
+
+Some limits belong to the machine rather than to a repo, because every factory process on it must agree on them.
+They live in `machine.json` in the factory's data folder, not in `.factory/config.yaml`:
+`%LOCALAPPDATA%\software-factory\machine.json` on Windows, `$XDG_CONFIG_HOME/software-factory/machine.json` elsewhere (`~/.config/software-factory/machine.json`), or in `FACTORY_DATA_DIR`.
+
+```json
+{ "check_slots": 2 }
+```
+
+- `check_slots` (default 1, at most 16): how many runs on this machine may run their quality gate checks at once (see [Check slots](runs.md#check-slots)).
+  - It counts across every project and every factory process: `factory serve`, `factory work` and `factory run`.
+  - It is separate from `concurrency.max_runs` and `--max-runs`.
+  - The environment variable `FACTORY_CHECK_SLOTS` overrides it for the processes that inherit it.
+- A missing or invalid file means the defaults.
+  A run that has to wait for a check slot says so when the file or `FACTORY_CHECK_SLOTS` was not valid.
+- A change applies to the next run that reaches the gate.
 
 ## What steers the agents
 

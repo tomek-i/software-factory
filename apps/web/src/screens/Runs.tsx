@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { CleanupRuns } from "../components/Cleanup";
-import { StateBadge } from "../components/StateBadge";
+import { CheckSlotBadge, StateBadge } from "../components/StateBadge";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
@@ -57,6 +57,7 @@ export function Runs() {
                       <div className="flex items-center gap-2">
                         <StateBadge state={run.state} />
                         {run.held && <span className="size-2 animate-pulse rounded-full bg-sky-500" title="A worker is driving it" aria-label="working" />}
+                        {run.checkSlot && <CheckSlotBadge since={run.checkSlot.since} />}
                       </div>
                     </TableCell>
                     <TableCell className="max-w-md xl:max-w-xl 2xl:max-w-3xl">
