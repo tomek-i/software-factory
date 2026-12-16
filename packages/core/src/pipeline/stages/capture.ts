@@ -107,6 +107,7 @@ async function capturePlan(ctx: StageContext, run: Run, worktree: Worktree, roun
   } catch (err) {
     return { problem: `could not prepare the change for the capture agent: ${(err as Error).message}` };
   }
+  if (ctx.overBudget(run)) return { stop: undefined };
   const files = writeRoleFiles(dir, "capture", rolePrompt("capture", ctx.deps.read), permissionProfile("capture", { runDirFromCwd: relative(worktree.path, dir), outputFile }));
   const turn = await runTurn({
     run: ctx.deps.runAgent,

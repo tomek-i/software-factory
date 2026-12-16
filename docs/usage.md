@@ -159,6 +159,8 @@ When a run waits for you:
 
 ```sh
 factory approve <run>                      # let it continue past the gate; -m "why", --no-run to only record it
+factory approve <run> --budget 20          # a run stopped at its budget: raise its run limit to $20 for this run
+factory approve <run> --round-budget 8     # ... or its round limit; give both when both were reached
 factory reject <run> -m "why"              # end a run waiting at a gate
 factory resume <run> --to build -m "why"   # send it back to a stage and keep going; --reset-loops, --no-run
 factory checks <run>                       # the required checks that failed on its PR, with code scanning alerts

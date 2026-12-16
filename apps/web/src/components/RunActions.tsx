@@ -1,13 +1,13 @@
 import type { RunState } from "@factory/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, ListChecks, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
+import { Ban, Check, ListChecks, TriangleAlert, Undo2, Wallet, Wrench, X } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { api, DISMISS_REASONS, type CodeScanningAlert, type DismissReason, type RunChecks, type RunRow } from "../lib/api";
 import { COSTLY_TARGETS, failureMessage, TARGET_HELP, webLink } from "../lib/failure";
 import { Button } from "./ui/button";
 import { Input, Select, Textarea } from "./ui/input";
 
-type Mode = "approve" | "reject" | "resume" | "cancel" | "checks";
+type Mode = "approve" | "budget" | "reject" | "resume" | "cancel" | "checks";
 
 // Amber like the gate badge: a warning to read first, not a refusal. White text needs amber-700 or
 // darker for 4.5:1 contrast (amber-600 is about 3.2:1); dark mode puts black on amber-500.
@@ -21,14 +21,16 @@ const checksKey = (run: RunRow) => ["checks", run.project, run.id];
 /** What each decision did, said once it went through. */
 const DONE: Record<Exclude<Mode, "checks">, (to: RunState | "") => string> = {
   approve: () => "Approved.",
+  budget: () => "Budget raised.",
   reject: () => "Rejected.",
   resume: (to) => `Sent to ${to}.`,
   cancel: () => "Cancelled.",
 };
 
 /**
- * The decisions on a run waiting for a human: approve or reject at a gate, send it back to a stage
- * (with the failure it waits on, if any), dismiss a false-positive code scanning alert, cancel.
+ * The decisions on a run waiting for a human: approve or reject at a gate, raise the budget of a run
+ * that stopped at it, send it back to a stage (with the failure it waits on, if any), dismiss a
+ * false-positive code scanning alert, cancel.
  * Shared by the Inbox card and the run's detail view, so both follow one set of rules.
  * With `warn` (e.g. a failed check on the PR), Approve says "Approve anyway": it still posts the
  * same approval; the warning is the caller's to explain. `onDone` is told what was done, to confirm it.
@@ -41,10 +43,18 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   const [to, setTo] = useState<RunState | "">(firstTarget ?? "");
   // A cap stopped the run: resumed with the same counters, it would stop again at once.
   const [resetLoops, setResetLoops] = useState(!!run.capReached);
+  // The new limits for a run that stopped at its budget, as typed: the run's and the round's.
+  const [budget, setBudget] = useState({ run: "", round: "" });
   const helpId = useId();
+  // Every limit that stopped a run at its budget: raising only one would stop it again at once.
+  const reached = run.state === "needs_human" && !run.waitingGate && run.budgetReached ? [run.budgetReached, ...(run.budgetReached.also ? [run.budgetReached.also] : [])] : [];
   const act = useMutation({
     mutationFn: (m: Exclude<Mode, "checks">) => {
       if (m === "approve") return api.approve(run, message.trim() || undefined);
+      if (m === "budget") {
+        const raise = (limit: "run" | "round") => (reached.some((r) => r.limit === limit) ? Number(budget[limit]) : undefined);
+        return api.approve(run, message.trim() || undefined, { budget: raise("run"), roundBudget: raise("round") });
+      }
       if (m === "reject") return api.reject(run, message);
       if (m === "resume") return api.resume(run, to as RunState, message, resetLoops);
       return api.cancel(run, message.trim() || undefined);
@@ -63,6 +73,8 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   // Only a run parked for a human has decisions to make.
   if (run.state !== "needs_human") return null;
   const gate = !!run.waitingGate;
+  // Stopped at its budget: raising it is the way on that does not stop again at once.
+  const stopped = !gate ? run.budgetReached : undefined;
   const canResume = run.resumeTargets.length > 0;
   const toBuilder = run.failure && run.resumeTargets.includes("build") ? run.failure : undefined;
   // Approving the merge gate past open review threads or failed checks merges despite them, for this commit only.
@@ -77,6 +89,7 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
       setTo(firstTarget ?? "");
       setResetLoops(!!run.capReached);
     }
+    if (m === "budget") setBudget({ run: "", round: "" });
     setMode(m);
   };
   /** Open the resume form for the builder, with the failure as its editable message and fresh loops. */
@@ -120,8 +133,13 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
               </Button>
             </>
           )}
+          {stopped && (
+            <Button size="sm" onClick={() => open("budget")}>
+              <Wallet aria-hidden /> Raise budget…
+            </Button>
+          )}
           {canResume && (
-            <Button size="sm" variant={gate ? "outline" : "default"} onClick={() => open("resume")}>
+            <Button size="sm" variant={gate || stopped ? "outline" : "default"} onClick={() => open("resume")}>
               <Undo2 aria-hidden /> {gate ? "Send back to…" : "Resume"}
             </Button>
           )}
@@ -145,7 +163,9 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
 
   if (mode === "checks") return <FailedChecks run={run} onBack={() => setMode(undefined)} onSendToBuilder={toBuilder ? sendToBuilder : undefined} />;
 
-  const submitLabel = { approve: approveLabel, reject: "Reject", resume: gate ? "Send back" : "Resume", cancel: "Cancel run" }[mode];
+  const submitLabel = { approve: approveLabel, budget: "Raise budget", reject: "Reject", resume: gate ? "Send back" : "Resume", cancel: "Cancel run" }[mode];
+  // A limit no higher than what is spent would stop the run again at once; the server refuses it too.
+  const budgetTooLow = mode === "budget" && reached.some((r) => !(Number(budget[r.limit]) > r.spentUsd));
   const help = to ? TARGET_HELP[to] : undefined;
   return (
     <form className="space-y-2" onSubmit={submit} aria-label={submitLabel}>
@@ -185,8 +205,33 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
           </label>
         </div>
       )}
-      {mode === "approve" ? (
-        <Input aria-label="Note" placeholder="Note (optional)" value={message} onChange={(e) => setMessage(e.target.value)} autoFocus />
+      {mode === "budget" && stopped && (
+        <div className="space-y-1">
+          {reached.map((r, i) => (
+            <label key={r.limit} className="flex flex-wrap items-center gap-2 text-sm">
+              New {r.limit === "run" ? "budget for this run" : "budget for each round of this run"} (USD)
+              <Input
+                type="number"
+                className="w-28"
+                min={0}
+                step="any"
+                placeholder={String(Math.ceil(r.maxUsd * 2))}
+                value={budget[r.limit]}
+                onChange={(e) => setBudget({ ...budget, [r.limit]: e.target.value })}
+                aria-describedby={helpId}
+                autoFocus={i === 0}
+              />
+            </label>
+          ))}
+          <p id={helpId} className="text-xs text-muted-foreground">
+            {reached.map((r) => `It spent $${r.spentUsd.toFixed(2)} of $${r.maxUsd.toFixed(2)}${r.limit === "round" ? " in this round" : ""}. `).join("")}
+            The new {reached.length > 1 ? "limits are" : "limit is"} for this run only: it goes back to the stage it stopped in, and on until it reaches{" "}
+            {reached.length > 1 ? "one of them" : "it"}.
+          </p>
+        </div>
+      )}
+      {mode === "approve" || mode === "budget" ? (
+        <Input aria-label="Note" placeholder="Note (optional)" value={message} onChange={(e) => setMessage(e.target.value)} autoFocus={mode === "approve"} />
       ) : (
         <Textarea
           aria-label="Reason"
@@ -206,9 +251,9 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
         <Button
           type="submit"
           size="sm"
-          variant={mode === "approve" || mode === "resume" ? "default" : "destructive"}
+          variant={mode === "approve" || mode === "budget" || mode === "resume" ? "default" : "destructive"}
           className={mode === "approve" && warn ? WARNING : undefined}
-          disabled={act.isPending || (needsReason && !message.trim())}
+          disabled={act.isPending || (needsReason && !message.trim()) || budgetTooLow}
         >
           {submitLabel}
         </Button>

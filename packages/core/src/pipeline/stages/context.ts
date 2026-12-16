@@ -14,6 +14,7 @@ import type { Issue, Project, Run, RunPatch, Store } from "../../store/store.js"
 import { runCommand, type CommandRunner } from "../../util/exec.js";
 import { diffHardRuleHits, freshBase } from "../hard-rules.js";
 import { acceptanceChecklist, readAcceptanceRecord } from "../acceptance.js";
+import { budgetReached, budgetReason, type BudgetReached } from "../budget.js";
 import { latestSpecRound, prBody, readValid, refined, runDirOf, specFile } from "../shared.js";
 import { RunMachine, TransitionError, type Evidence } from "../transitions.js";
 
@@ -296,6 +297,9 @@ export class StageContext {
     capReason: string,
     park: (reason: string, data?: Record<string, unknown>) => StepResult,
   ): StepResult {
+    // The builder's turn is next, and the move into build starts a new round: the round that ends here
+    // is checked now, while it is still the current one, or its spend would never stop the run.
+    if (this.overBudget(run)) return undefined;
     try {
       this.move(run, "build", reason, data, evidence);
     } catch (err) {
@@ -332,6 +336,22 @@ export class StageContext {
   escalate(run: Run, reason: string, data?: unknown): StepResult {
     this.move(run, "needs_human", reason, data);
     return undefined;
+  }
+
+  /** Whether the run has reached its budget (`budget.*`, or a raise a human gave it); see pipeline/budget.ts. */
+  budgetReached(run: Run): BudgetReached | undefined {
+    return budgetReached(this.deps.store, this.deps.config, run.id);
+  }
+
+  /**
+   * Called before an agent turn starts: a run that reached its budget parks for a human instead, and
+   * this returns true. A turn already running is never stopped; the one that went over finished.
+   */
+  overBudget(run: Run): boolean {
+    const reached = this.budgetReached(run);
+    if (!reached) return false;
+    this.escalate(run, budgetReason(reached), { budget: reached });
+    return true;
   }
 
   agentTrouble(run: Run, role: string, turn: Exclude<TurnResult<VerdictKind>, { status: "ok" }>): StepResult {

@@ -92,12 +92,41 @@ The issue writer runs only for `factory new`, and refine only for an issue triag
   - with `merge.open_feedback: fix`, open review threads and failed optional checks go back to the build too.
   The caps are in [Configuration: loops](configuration.md#loops).
 - **Stalls**: a loop that fails the same way twice in a row stops for you early, so a stuck builder doesn't use up the cap.
+- **Budget**: with `budget.run_usd` or `budget.round_usd` set, a run that has spent that much stops for you before its next agent turn.
+  See [Budget](#budget).
 - **Hard rules** (protected paths, new dependencies, secret and environment changes and more) always stop for you, whatever the gate.
   Only a per-run `--unsafe` lifts them, and it can never be set in config. See [Hard rules](#hard-rules).
 - **Questions**: triage and the spec critic can ask the issue's author.
   The run waits in `needs_info` until the author answers.
 - **Evidence**: a state change needs proof.
   For example, reviews only start when the commit that passed the quality gate is the branch's current HEAD.
+
+### Budget
+
+- Before an agent turn starts, the engine adds up what the run's agents have cost so far.
+  That is every turn: triage, refine, the spec critic, the builder (and its answers to review notes), the review lenses, the verifier, capture and the approver.
+- The review lenses start together, so they are checked once, before all of them.
+- A loop back to build (a failed gate, confirmed findings, a failed re-sync) is checked too, before the move.
+  That move starts a new round, so the round that ends there is checked while it is still the current one.
+  A run stopped there waits at the stage it was in: gate, review or merge.
+- When the run has spent `budget.run_usd`, or its current round `budget.round_usd`, the turn does not start.
+  The run stops for you in `needs_human`, like a loop cap.
+- A turn is never stopped partway through.
+  The turn that goes over finishes: its output is kept, and its commit is pushed.
+- The reason says what was spent, of which limit, and on what.
+  For example `budget reached: $10.40 of $10.00 (builder $7.10 over 3 rounds, reviews $2.60, planning $0.70)`.
+  At the round's limit it begins `round budget reached` and counts only the current round.
+  When both limits are reached, it names the run's and adds `round budget reached too: $8.00 of $7.00 in this round`.
+- What a round is: [Configuration: budget](configuration.md#budget).
+- `factory approve <run>` raises the limits for this run only, and sends it back to the stage it stopped in:
+  - `--budget <usd>` raises the run's limit (`budget.run_usd`);
+  - `--round-budget <usd>` raises the round's limit (`budget.round_usd`).
+- The approval is refused unless the raised limits leave the run under every limit.
+  So when both limits are reached, give both options; and each new amount must be above what the run has spent against it.
+  The run then goes on until it reaches one of its limits again.
+- `factory resume` works as for any other stop.
+  A run still over its budget stops again before its next agent turn.
+- The learner runs after the merge, so a run over its budget is not stopped there: it only goes without lessons.
 
 ## Triage
 
@@ -501,6 +530,7 @@ After the re-sync, and before the quality gate runs again, the merge stage answe
   - with nobody stepping in other than to approve a gate.
 - **It never holds a run up.** The merge has already happened.
 - If the learner fails, writes something malformed twice, hits your usage limit, or anything else goes wrong while learning (even storing the lessons), the run is still `done`.
+- A run over its [budget](#budget) skips the learner the same way.
 - Its lessons are then skipped, and the reason (`lessons skipped: …`) is in the run's events.
 - A run that ends any other way does not go through the learner.
   - That is a run rejected, cancelled, or merged by hand on GitHub and picked up by `factory status`/`sync`.

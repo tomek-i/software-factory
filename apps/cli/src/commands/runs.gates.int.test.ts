@@ -6,6 +6,7 @@ import { git, reviewsPass } from "../../../../packages/core/test/helpers.js";
 import { BUILD, closedPrs, github, issueStates, merged, setup, TRIAGE } from "../../test/runs-setup.js";
 import { CliError } from "../context.js";
 import { runApprove, runCancel, runReject, runResume, runStatus } from "./runs.js";
+import { runShow } from "./show.js";
 
 describe("approve / reject / cancel", () => {
   it("closes the run's PR on cancel once its issue was closed on GitHub", async () => {
@@ -36,6 +37,23 @@ describe("approve / reject / cancel", () => {
     expect(runStatus(dir, {}, { github })).toMatch(/\bbuild\b/);
     await expect(runApprove(dir, "#12", {})).rejects.toThrow(/not waiting at a gate \(it is build\)/);
     expect(() => runReject(dir, "#12", { message: "no" })).toThrow(CliError);
+  });
+
+  it("shows a run stopped at its budget, and raises the budget with approve --budget", async () => {
+    const { run, queue, dir } = setup([{ output: TRIAGE, costUsd: 2 }], "triage: auto", "budget:\n  run_usd: 1.5\n");
+    queue();
+    expect(await run()).toMatch(/budget reached: \$2\.00 of \$1\.50 \(planning \$2\.00\)/);
+
+    expect(runStatus(dir, {}, { github })).toMatch(/needs_human .*budget reached/);
+    const shown = runShow(dir, "#12");
+    expect(shown).toContain("budget reached: $2.00 of $1.50 (planning $2.00)");
+    expect(shown).toContain("--budget <usd>");
+
+    await expect(runApprove(dir, "#12", { budget: "lots" })).rejects.toThrow(new CliError('--budget wants a positive amount of USD, e.g. --budget 20 (got "lots").'));
+    await expect(runApprove(dir, "#12", {})).rejects.toThrow(/It stopped at its budget: raise it with --budget, or resume it\./);
+    await expect(runApprove(dir, "#12", { roundBudget: "0" })).rejects.toThrow(new CliError('--round-budget wants a positive amount of USD, e.g. --round-budget 20 (got "0").'));
+    expect(await runApprove(dir, "#12", { budget: "$5", run: false })).toMatch(/^Budget raised to \$5\.00 for 12-[\w-]+; it moves to build\./);
+    await expect(runApprove(dir, "#12", { budget: "6" })).rejects.toThrow(/did not stop at its budget \(it is build\)/);
   });
 
   it("keeps driving the run after an approval", async () => {

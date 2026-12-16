@@ -8,7 +8,7 @@ import { section } from "../pipeline/shared.js";
 import type { AgentRun, Project, Run, Store } from "../store/store.js";
 import { ServiceError } from "./errors.js";
 import { findRun } from "./runs.js";
-import { waitingOn, type FailureItem } from "./waiting.js";
+import { parkingEvent, waitingOn, type FailureItem, type Waiting } from "./waiting.js";
 
 /** Verdict files the overview summarises, with the header that says the most about each. */
 const VERDICTS: { kind: VerdictKind; key: string; path: (files: string[]) => string | undefined }[] = [
@@ -126,6 +126,8 @@ export interface RunOverview {
   openFeedback?: FailureItem[];
   /** Its issue was closed on GitHub while its PR is open; cancelling closes the PR too (see waitingOn). */
   issueClosed?: { pr: number };
+  /** It stopped at its budget (see waitingOn); the parking reason breaks the spend down. */
+  budgetReached?: NonNullable<Waiting["budgetReached"]> & { reason: string };
   /** A finished run whose worktree and branch were not cleaned up yet (see leftoverOf). */
   leftover?: Leftover;
   /** What a run waiting for its author (`needs_info`) asked them. Agent text derived from the issue: show it as text only. */
@@ -272,7 +274,8 @@ export function runOverview(store: Store, project: Project, ref: string): RunOve
   const files = listRunFiles(runDir);
   const issueTitle = run.issue_number ? store.getIssue(project.id, run.issue_number)?.title : undefined;
   const hasRunDir = existsSync(runDir);
-  const { failure, issueClosed } = waitingOn(store, project, run);
+  const { failure, issueClosed, budgetReached } = waitingOn(store, project, run);
+  const budget = budgetReached && { ...budgetReached, reason: parkingEvent(store.listEvents(run.id))?.reason ?? "" };
   const leftover = leftoverOf(run, runDir);
   const questions = questionsOf(store, run, runDir, files);
   return {
@@ -284,6 +287,7 @@ export function runOverview(store: Store, project: Project, ref: string): RunOve
     sections: hasRunDir ? sectionsOf(runDir, files) : [],
     ...(failure?.kind === "feedback" ? { openFeedback: failure.items } : {}),
     ...(issueClosed ? { issueClosed } : {}),
+    ...(budget ? { budgetReached: budget } : {}),
     ...(leftover ? { leftover } : {}),
     ...(questions ? { questions } : {}),
     agents: store.listAgentRuns(run.id).map((a) => ({

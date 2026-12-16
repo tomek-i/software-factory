@@ -114,6 +114,7 @@ A run stops for you (escalates) when:
 - a gate is set to `human`, or a [hard rule](pipeline.md#hard-rules) was hit;
 - an agent failed, or the builder said it was blocked;
 - a loop reached its cap, or stalled;
+- the run reached its [budget](pipeline.md#budget) (`budget reached` in `factory status`);
 - a required check failed, or review threads are open on the PR.
 
 `factory run` tells you why, and so do `factory status`, `factory show` and the web Inbox.
@@ -132,11 +133,15 @@ A run stops for you (escalates) when:
 ### Approve, resume, reject or cancel
 
 - `factory approve` lets a run waiting at a gate continue; `factory reject` ends it.
+- `factory approve <run> --budget <usd>` lets a run that stopped at its budget continue, with its run limit raised to `<usd>` for this run.
+  `--round-budget <usd>` raises its round limit; give both when both limits were reached.
+  See [Pipeline: Budget](pipeline.md#budget).
 - `factory resume` sends any run waiting for you, at a gate too, back to a stage.
   - It goes back to any stage up to where the run waits, or one step onward from there.
   - At a gate, sending it back to build with `-m "what to fix"` is the alternative to approving or rejecting it.
   - `--reset-loops` gives the build, review, spec and re-sync loops a fresh budget.
     Use it when a loop cap stopped the run: without it, the run stops again at once.
+  - It does not raise a spending budget: a run still over it stops again before its next agent turn.
 - `factory cancel` stops the run, its agent and its checks.
 - `factory approve` and `factory resume` carry on driving the run in the same terminal, as `factory run` would.
   With `--no-run` they only record the decision.

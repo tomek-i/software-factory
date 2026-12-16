@@ -31,6 +31,7 @@ export async function critic(ctx: StageContext, run: Run): Promise<StepResult> {
     return undefined;
   }
 
+  if (ctx.overBudget(run)) return undefined;
   const round = criticRound(dir);
   const turn = await criticTurn(ctx, run, round);
   if (turn.status !== "ok") return ctx.agentTrouble(run, "spec critic", turn);

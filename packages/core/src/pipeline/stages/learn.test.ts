@@ -12,8 +12,8 @@ import { learn } from "./learn.js";
  * calls the pipeline makes (waitForHuman, RunMachine.resume), so it has the shapes a real run
  * leaves. Driving a whole run to learn is covered by driver.learn*.int.test.ts.
  */
-function learning(options: { merge?: GateMode; round?: number } = {}) {
-  const { store, ctx, run, at, lastMove } = stageSetup({ gates: { merge: options.merge ?? "always" } });
+function learning(options: { merge?: GateMode; round?: number; budget?: Record<string, number> } = {}) {
+  const { store, ctx, run, at, lastMove } = stageSetup({ gates: { merge: options.merge ?? "always" }, budget: options.budget ?? {} });
   /** The run stops at `gate` with `reasons` (as the pipeline's gates do), and a human sends it on to `to`. */
   const humanAt = (from: Run["state"], gate: "review" | "merge", reasons: string[], to: Run["state"], comment: string) => {
     ctx.waitForHuman(at(from, options.round), gate, reasons);
@@ -101,6 +101,19 @@ describe("learn stage: when the learner does not deliver", () => {
     // Not rate_limited: the merge is done, and there is nothing to continue after the reset.
     expect(await learn(ctx, toLearn(), async () => limited)).toBeUndefined();
     expect(lastMove()).toMatchObject({ to_state: "done", reason: "lessons skipped: usage limit reached (resets at 2026-11-18T20:00:00Z)" });
+  });
+
+  it("finishes the run without lessons, and without a learner, when the run is over its budget", async () => {
+    const { ctx, toLearn, lastMove, store, run } = learning({ round: 2, budget: { run_usd: 3 } });
+    const builder = store.startAgentRun({ run_id: run.id, role: "builder", model: "opus", session_id: null, log_dir: "/logs" });
+    store.finishAgentRun(builder.id, { status: "ok", cost_usd: 3.5 });
+    const learner = vi.fn();
+
+    await learn(ctx, toLearn(), learner);
+
+    // The PR is merged: the run is not parked for a human, it only goes without lessons.
+    expect(learner).not.toHaveBeenCalled();
+    expect(lastMove()).toMatchObject({ from_state: "learn", to_state: "done", reason: "lessons skipped: budget reached: $3.50 of $3.00 (builder $3.50 over 1 round)" });
   });
 
   it("finishes the run without lessons when the learner's output is malformed twice", async () => {

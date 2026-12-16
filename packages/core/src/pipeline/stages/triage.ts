@@ -25,6 +25,7 @@ export function intake(ctx: StageContext, run: Run): StepResult {
 }
 
 export async function triage(ctx: StageContext, run: Run): Promise<StepResult> {
+  if (ctx.overBudget(run)) return undefined;
   const issue = ctx.issueOf(run);
   const dir = ctx.runDir(run);
   const root = ctx.deps.project.repo_path;
