@@ -20,10 +20,13 @@ function project(config: FactoryConfigInput = { version: 1 }) {
   const store = new Store(":memory:");
   const row = store.upsertProject({ name: "shop", repo_path: "/repos/shop", github_repo: "acme/shop" });
   const ctx: ProjectContext = { root: row.repo_path, config: factoryConfigSchema.parse({ version: 1 }), store, project: row };
-  const gh = { open: [] as ReturnType<typeof ghIssue>[], fail: undefined as string | undefined, lists: 0 };
+  const gh = { open: [] as ReturnType<typeof ghIssue>[], fail: undefined as string | undefined, gitFail: undefined as string | undefined, lists: 0 };
+  // Called after each body edit lands, before the run moves.
+  const afterEdit = { hook: undefined as (() => void) | undefined };
   const comments = new Map<number, IssueComment[]>();
   const edits: { number: number; body: string }[] = [];
   const run: CommandRunner = (cmd, args) => {
+    if (cmd === "git" && gh.gitFail) return { code: 1, stdout: "", stderr: gh.gitFail };
     if (cmd === "git") return { code: 0, stdout: args[0] === "show" ? "version: 1" : "", stderr: "" };
     if (gh.fail) return { code: 1, stdout: "", stderr: gh.fail };
     if (args[1] === "list") {
@@ -35,11 +38,17 @@ function project(config: FactoryConfigInput = { version: 1 }) {
   };
   const github = {
     issueComments: (n: number) => comments.get(n) ?? [],
-    editIssueBody: (number: number, body: string) => edits.push({ number, body }),
+    editIssueBody: (number: number, body: string) => {
+      edits.push({ number, body });
+      // GitHub now has the new body: the next `gh issue view` returns it.
+      const issue = gh.open.find((i) => i.number === number);
+      if (issue) issue.body = body;
+      afterEdit.hook?.();
+    },
   } as unknown as GithubPort;
   const local = (number: number, author = "alice") =>
     store.upsertIssue(row.id, { number, title: `Issue ${number}`, body: "Please add it.", state: "open", author, labels: [], label_colors: {}, url: `u/${number}`, gh_updated_at: "2026-11-01T00:00:00Z" });
-  return { store, row, ctx, gh, run, github, comments, edits, local, trusted: factoryConfigSchema.parse(config), entry: { path: row.repo_path, name: "shop", added_at: "t" } };
+  return { store, row, ctx, gh, afterEdit, run, github, comments, edits, local, trusted: factoryConfigSchema.parse(config), entry: { path: row.repo_path, name: "shop", added_at: "t" } };
 }
 
 type Project = ReturnType<typeof project>;
@@ -234,6 +243,49 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
     for (const run of [old, own, unqueued, unsafe]) expect(p.store.getRun(run.id)!.state).toBe("needs_info");
     expect(p.edits).toEqual([]);
     expect(t.events).toContainEqual(expect.objectContaining({ type: "synced", retriaged: [] }));
+  });
+
+  it("adds an answer once when the run could not move after the edit, however often it tries again", () => {
+    const p = project();
+    const run = waiting(p, 12);
+    p.comments.set(12, [comment("alice", "Use CSV.")]);
+    // Another worker takes the run between the edit and the move, so the move fails.
+    p.afterEdit.hook = () => p.store.acquireLease(run.id, "work-elsewhere", 15 * MINUTE);
+    const t = scheduler(p);
+
+    t.s.tick();
+    expect(p.store.getRun(run.id)!.state).toBe("needs_info");
+    expect(p.edits).toHaveLength(1);
+    expect(t.events).toContainEqual(expect.objectContaining({ type: "notice", issue: 12, message: expect.stringMatching(/^could not check the issue for answers: .*work-elsewhere/) }));
+
+    // While the other worker holds it, nothing is edited.
+    p.afterEdit.hook = undefined;
+    t.advance(2 * MINUTE);
+    t.s.tick();
+    expect(p.edits).toHaveLength(1);
+
+    p.store.releaseLease(run.id, "work-elsewhere");
+    t.advance(2 * MINUTE);
+    t.s.tick();
+    expect(p.store.getRun(run.id)!.state).toBe("triage");
+    expect(p.edits).toHaveLength(1);
+    expect(p.gh.open[0]!.body).toBe("Please add it.\n\n## Answers\n\nUse CSV.\n");
+  });
+
+  it("edits nothing while the default branch's config cannot be read", () => {
+    const p = project();
+    const run = waiting(p, 12);
+    p.comments.set(12, [comment("alice", "Use CSV.")]);
+    p.gh.gitFail = "fatal: unable to access the remote";
+    const t = scheduler(p);
+
+    t.s.tick();
+    t.advance(2 * MINUTE);
+    t.s.tick();
+
+    expect(p.edits).toEqual([]);
+    expect(p.store.getRun(run.id)!.state).toBe("needs_info");
+    expect(t.events.filter((e) => e.type === "notice")).toHaveLength(2);
   });
 
   it("says a run it could not check, and carries on with the others", () => {
