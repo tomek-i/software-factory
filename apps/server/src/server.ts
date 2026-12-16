@@ -120,7 +120,7 @@ export interface RunRow {
   /** The loop cap that stopped it, e.g. "review round cap reached (3)": resumed without fresh loops, it stops again at once. */
   capReached?: string;
   /** The budget that stopped it: resumed without a raise, it stops again before its next agent turn. */
-  budgetReached?: { limit: "run" | "round"; spentUsd: number; maxUsd: number };
+  budgetReached?: { limit: "run" | "round"; spentUsd: number; maxUsd: number; also?: { limit: "round"; spentUsd: number; maxUsd: number } };
   /** What it waits on that the builder could fix, with the details known. */
   failure?: WaitingFailure;
   /** Its issue was closed on GitHub while its PR is open; cancelling closes the PR too. */
@@ -501,8 +501,8 @@ export function createServer(options: ServerOptions): FastifyInstance {
 
   // After approve or resume the run sits in a working stage without a lease: the scheduler continues it.
   runAction("approve", (ctx, run, body) => {
-    const approved = approveRun(ctx, run.id, { message: text(body, "message"), budget: amount(body, "budget") }, options.run);
-    return { run: approved.run, gate: approved.gate, to: approved.to, budget: approved.budget, continuation: continuation(ctx.store, ctx.project, approved.run, approved.to) };
+    const approved = approveRun(ctx, run.id, { message: text(body, "message"), budget: amount(body, "budget"), roundBudget: amount(body, "roundBudget") }, options.run);
+    return { run: approved.run, gate: approved.gate, to: approved.to, raised: approved.raised, continuation: continuation(ctx.store, ctx.project, approved.run, approved.to) };
   });
   runAction("reject", (ctx, run, body) => {
     const rejected = rejectRun(ctx, run.id, { message: text(body, "message") ?? "" }, options.run);

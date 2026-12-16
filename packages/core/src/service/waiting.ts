@@ -34,10 +34,11 @@ export interface Waiting {
   capReached?: string;
   /**
    * Set when the run stopped at its budget ("budget reached"): the run's (`budget.run_usd`) or its
-   * current round's (`budget.round_usd`). Resumed as is, it stops again before its next agent turn;
-   * `factory approve --budget` raises the limit for this run.
+   * current round's (`budget.round_usd`); `also` is the round's when both were reached. Resumed as is,
+   * it stops again before its next agent turn; `factory approve --budget` / `--round-budget` raise
+   * the limits for this run.
    */
-  budgetReached?: { limit: BudgetLimit; spentUsd: number; maxUsd: number };
+  budgetReached?: { limit: BudgetLimit; spentUsd: number; maxUsd: number; also?: { limit: "round"; spentUsd: number; maxUsd: number } };
   failure?: WaitingFailure;
   /**
    * Its issue was closed on GitHub while its PR is still open (see reconcileWithGithub), so the work
@@ -84,9 +85,14 @@ export function waitingOn(store: Store, project: Project, run: Run): Waiting {
 /** The budget that parked the run, from the parking event's data (see StageContext.overBudget). */
 export function budgetOf(parked: RunEvent): Waiting["budgetReached"] {
   const budget = (parked.data as { budget?: Partial<Record<string, unknown>> } | null)?.budget;
-  const { limit, spentUsd, maxUsd } = budget ?? {};
+  const { limit, spentUsd, maxUsd, also } = budget ?? {};
   if ((limit !== "run" && limit !== "round") || typeof spentUsd !== "number" || typeof maxUsd !== "number") return undefined;
-  return { limit, spentUsd, maxUsd };
+  const round = also as Partial<Record<string, unknown>> | undefined;
+  const alsoRound =
+    limit === "run" && round?.limit === "round" && typeof round.spentUsd === "number" && typeof round.maxUsd === "number"
+      ? { also: { limit: "round" as const, spentUsd: round.spentUsd, maxUsd: round.maxUsd } }
+      : {};
+  return { limit, spentUsd, maxUsd, ...alsoRound };
 }
 
 function failureOf(dir: string, run: Run, parked: RunEvent): WaitingFailure | undefined {

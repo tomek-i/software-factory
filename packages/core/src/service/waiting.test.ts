@@ -87,6 +87,9 @@ describe("waitingOn", () => {
     expect(waitingOn(text.store, text.project, text.run)).toEqual({});
     const odd = parkedRun("build", reason, { budget: { limit: "day", spentUsd: 1, maxUsd: 1 } });
     expect(waitingOn(odd.store, odd.project, odd.run)).toEqual({});
+    // Both limits reached: the round's comes as `also`, so both can be raised at once.
+    const both = parkedRun("review", "budget reached: …", { budget: { limit: "run", spentUsd: 16, maxUsd: 15, also: { limit: "round", spentUsd: 8, maxUsd: 7 } } });
+    expect(waitingOn(both.store, both.project, both.run).budgetReached).toEqual({ limit: "run", spentUsd: 16, maxUsd: 15, also: { limit: "round", spentUsd: 8, maxUsd: 7 } });
   });
 
   it("gives the failed required checks of the merge stage", () => {

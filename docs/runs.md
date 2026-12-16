@@ -133,7 +133,8 @@ A run stops for you (escalates) when:
 ### Approve, resume, reject or cancel
 
 - `factory approve` lets a run waiting at a gate continue; `factory reject` ends it.
-- `factory approve <run> --budget <usd>` lets a run that stopped at its budget continue, with that limit raised to `<usd>` for this run.
+- `factory approve <run> --budget <usd>` lets a run that stopped at its budget continue, with its run limit raised to `<usd>` for this run.
+  `--round-budget <usd>` raises its round limit; give both when both limits were reached.
   See [Pipeline: Budget](pipeline.md#budget).
 - `factory resume` sends any run waiting for you, at a gate too, back to a stage.
   - It goes back to any stage up to where the run waits, or one step onward from there.

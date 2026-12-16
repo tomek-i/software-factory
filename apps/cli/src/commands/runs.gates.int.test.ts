@@ -51,7 +51,8 @@ describe("approve / reject / cancel", () => {
 
     await expect(runApprove(dir, "#12", { budget: "lots" })).rejects.toThrow(new CliError('--budget wants a positive amount of USD, e.g. --budget 20 (got "lots").'));
     await expect(runApprove(dir, "#12", {})).rejects.toThrow(/It stopped at its budget: raise it with --budget, or resume it\./);
-    expect(await runApprove(dir, "#12", { budget: "$5", run: false })).toMatch(/^Raised the budget of 12-[\w-]+ to \$5\.00; it moves to build\./);
+    await expect(runApprove(dir, "#12", { roundBudget: "0" })).rejects.toThrow(new CliError('--round-budget wants a positive amount of USD, e.g. --round-budget 20 (got "0").'));
+    expect(await runApprove(dir, "#12", { budget: "$5", run: false })).toMatch(/^Budget raised to \$5\.00 for 12-[\w-]+; it moves to build\./);
     await expect(runApprove(dir, "#12", { budget: "6" })).rejects.toThrow(/did not stop at its budget \(it is build\)/);
   });
 

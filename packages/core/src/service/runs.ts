@@ -8,7 +8,7 @@ import { fetchIssue } from "../github/issues.js";
 import { deleteMedia, MEDIA_MARKER, mediaTag } from "../github/media.js";
 import { ghPort, type GithubPort } from "../github/port.js";
 import { approveTarget, nextAfterTriage, PipelineDriver, runDirOf, waitingCommit, type DriveOutcome } from "../pipeline/driver.js";
-import { runSpend, usd, type BudgetLimit } from "../pipeline/budget.js";
+import { budgetLimits, reachedLimits, runSpend, usd, type BudgetLimit, type BudgetLimits } from "../pipeline/budget.js";
 import { quietMentions, withoutMarkers } from "../pipeline/shared.js";
 import { resumeTargets, RunMachine } from "../pipeline/transitions.js";
 import type { NotifyDeps } from "../notify/notify.js";
@@ -225,22 +225,30 @@ export interface Approved {
   /** The gate it was waiting at; none when a raised budget let it go on. */
   gate?: Gate;
   to: RunState;
-  /** The limit `budget` raised for this run, and to what. */
-  budget?: { limit: BudgetLimit; maxUsd: number };
+  /** The limits a budget approval raised for this run, and to what. */
+  raised?: BudgetLimits;
+}
+
+/** What a human gives to let a run that stopped at its budget go on: each limit's new amount in USD. */
+export interface BudgetRaise {
+  /** The run's limit (`budget.run_usd`), `--budget`. */
+  budget?: number;
+  /** The current round's limit (`budget.round_usd`), `--round-budget`. */
+  roundBudget?: number;
 }
 
 /**
- * Let a run waiting at a gate continue to where the gate leads. With `budget`, let a run that
- * stopped at its budget go on, back to the stage it stopped in, with that limit raised to `budget`
- * USD for this run.
+ * Let a run waiting at a gate continue to where the gate leads. With `budget` or `roundBudget`, let a
+ * run that stopped at its budget go on, back to the stage it stopped in, with those limits raised for
+ * this run.
  */
-export function approveRun(ctx: ServiceContext, ref: string, options: { message?: string; budget?: number }, run?: CommandRunner): Approved {
+export function approveRun(ctx: ServiceContext, ref: string, options: { message?: string } & BudgetRaise, run?: CommandRunner): Approved {
   const { store, project } = ctx;
   const target = findRun(store, project, ref);
-  if (options.budget !== undefined) return raiseBudget(ctx, target, options.budget, options.message, run);
+  if (options.budget !== undefined || options.roundBudget !== undefined) return raiseBudget(ctx, target, options, run);
   if (target.state !== "needs_human" || !target.waiting_gate) {
-    const stopped = target.state === "needs_human" && budgetStop(store, target);
-    const hint = stopped ? " It stopped at its budget: raise it with --budget, or resume it." : "";
+    const stopped = target.state === "needs_human" ? budgetStop(store, target) : undefined;
+    const hint = stopped ? ` It stopped at its budget: raise it with ${raiseFlags(stopped)}, or resume it.` : "";
     throw new ServiceError(`Run ${target.id} is not waiting at a gate (it is ${target.state}).${hint}`);
   }
   const trusted = trustedConfig(project, ctx.config, run);
@@ -260,30 +268,55 @@ function budgetStop(store: Store, target: Run): Waiting["budgetReached"] {
   return parked && budgetOf(parked);
 }
 
+const FLAG: Record<BudgetLimit, string> = { run: "--budget", round: "--round-budget" };
+
+/** The options that raise the limits that stopped a run. */
+function raiseFlags(stopped: NonNullable<Waiting["budgetReached"]>): string {
+  return stopped.also ? `${FLAG[stopped.limit]} and ${FLAG[stopped.also.limit]}` : FLAG[stopped.limit];
+}
+
 /**
- * Raise the limit that stopped the run, for this run only, and send it back to the stage it stopped
- * in. The raise is recorded on the resume's event (`data.raisedBudget`), where budgetLimits reads it.
+ * Raise the run's limits for this run only, and send it back to the stage it stopped in. Refused
+ * unless the raised limits leave the run under every limit, as the run's next turn would find it,
+ * so an approval never stops the run again at once. The raise is recorded on the resume's event
+ * (`data.raisedBudget`), where budgetLimits reads it.
  */
-function raiseBudget(ctx: ServiceContext, target: Run, budget: number, message: string | undefined, run?: CommandRunner): Approved {
+function raiseBudget(ctx: ServiceContext, target: Run, raise: { message?: string } & BudgetRaise, run?: CommandRunner): Approved {
   const { store, project } = ctx;
-  if (!Number.isFinite(budget) || budget <= 0) throw new ServiceError("The budget must be a positive amount of USD, e.g. --budget 20.");
+  for (const [limit, amount] of [["run", raise.budget], ["round", raise.roundBudget]] as const) {
+    if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) throw new ServiceError(`${FLAG[limit]} must be a positive amount of USD, e.g. ${FLAG[limit]} 20.`);
+  }
   const stopped = target.state === "needs_human" && !target.waiting_gate ? budgetStop(store, target) : undefined;
   if (!stopped || !target.parked_from) {
     throw new ServiceError(`Run ${target.id} did not stop at its budget (it is ${target.state}${target.waiting_gate ? ` at the ${target.waiting_gate} gate` : ""}).`);
   }
-  const spend = runSpend(store, target.id);
-  const spent = stopped.limit === "run" ? spend.run.totalUsd : spend.round.totalUsd;
-  if (budget <= spent) {
-    const where = stopped.limit === "run" ? "" : " in this round";
-    throw new ServiceError(`Run ${target.id} has spent ${usd(spent)}${where}: a budget of ${usd(budget)} would stop it again at once.`);
+  const trusted = trustedConfig(project, ctx.config, run);
+  const events = store.listEvents(target.id);
+  const raised: BudgetLimits = {
+    ...(raise.budget !== undefined ? { run_usd: raise.budget } : {}),
+    ...(raise.roundBudget !== undefined ? { round_usd: raise.roundBudget } : {}),
+  };
+  // As now, not as when it stopped: the run has spent nothing since, but the config may have changed.
+  const still = reachedLimits({ ...budgetLimits(trusted, events), ...raised }, runSpend(store, target.id, events));
+  if (still.length) {
+    const problems = still.map(({ limit, spentUsd, maxUsd }) => {
+      const where = limit === "round" ? " in this round" : "";
+      const given = limit === "run" ? raise.budget : raise.roundBudget;
+      return given === undefined
+        ? `its ${limit === "run" ? "budget" : "round budget"} of ${usd(maxUsd)} is reached (${usd(spentUsd)} spent${where}): raise it with ${FLAG[limit]} as well`
+        : `${FLAG[limit]} ${usd(given)} is not above the ${usd(spentUsd)} it has spent${where}`;
+    });
+    throw new ServiceError(`Run ${target.id} would stop again at once: ${problems.join("; ")}.`);
   }
   const to = target.parked_from;
-  const key = stopped.limit === "run" ? "run_usd" : "round_usd";
-  new RunMachine(store, trustedConfig(project, ctx.config, run)).resume(target.id, to, {
-    comment: message?.trim() || `${stopped.limit === "run" ? "budget" : "round budget"} raised to ${usd(budget)}`,
-    data: { raisedBudget: { [key]: budget } },
-  });
-  return { run: store.getRun(target.id)!, to, budget: { limit: stopped.limit, maxUsd: budget } };
+  new RunMachine(store, trusted).resume(target.id, to, { comment: raise.message?.trim() || raisedText(raised), data: { raisedBudget: raised } });
+  return { run: store.getRun(target.id)!, to, raised };
+}
+
+/** "budget raised to $25.00 and round budget to $10.00". */
+export function raisedText(raised: BudgetLimits): string {
+  const parts = [...(raised.run_usd !== undefined ? [`budget raised to ${usd(raised.run_usd)}`] : []), ...(raised.round_usd !== undefined ? [`round budget raised to ${usd(raised.round_usd)}`] : [])];
+  return parts.join(" and ");
 }
 
 /**

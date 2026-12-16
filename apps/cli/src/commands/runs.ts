@@ -10,6 +10,7 @@ import {
   FactoryEvents,
   findRun,
   heldStartLimit,
+  raisedText,
   reconcileAndSweep,
   rejectRun,
   reportLines,
@@ -278,12 +279,14 @@ function waitingCell(run: Run, waiting: Waiting): string {
     .join(", ");
 }
 
-/** `--budget`: a positive amount of USD, with or without the dollar sign. */
-function parseBudget(value: string): number {
+/** `--budget` and `--round-budget`: a positive amount of USD, with or without the dollar sign. */
+function parseBudget(flag: string, value: string): number {
   const amount = Number(value.trim().replace(/^\$/, ""));
-  if (!value.trim() || !Number.isFinite(amount) || amount <= 0) throw new CliError(`--budget wants a positive amount of USD, e.g. --budget 20 (got "${value}").`);
+  if (!value.trim() || !Number.isFinite(amount) || amount <= 0) throw new CliError(`${flag} wants a positive amount of USD, e.g. ${flag} 20 (got "${value}").`);
   return amount;
 }
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** `factory status`: one line per run, after finishing runs whose PR was merged or closed on GitHub. */
 export function runStatus(cwd: string, options: { all?: boolean } = {}, deps: Pick<RunDeps, "run" | "style" | "github"> = {}): string {
@@ -415,17 +418,16 @@ async function continueRun(ctx: ServiceContext, run: Run, to: RunState, done: st
 export async function runApprove(
   cwd: string,
   ref: string,
-  options: { message?: string; budget?: string; run?: boolean },
+  options: { message?: string; budget?: string; roundBudget?: string; run?: boolean },
   deps: RunDeps = {},
 ): Promise<string> {
   return withProjectAsync(
     cwd,
     async (ctx) => {
-      const budget = options.budget === undefined ? undefined : parseBudget(options.budget);
-      const { run, gate, to, budget: raised } = approveRun(ctx, ref, { message: options.message, budget }, deps.run);
-      const done = raised
-        ? `Raised the ${raised.limit === "run" ? "budget" : "round budget"} of ${run.id} to $${raised.maxUsd.toFixed(2)}; it moves to ${to}.`
-        : `Approved the ${gate} gate of ${run.id}; it moves to ${to}.`;
+      const budget = options.budget === undefined ? undefined : parseBudget("--budget", options.budget);
+      const roundBudget = options.roundBudget === undefined ? undefined : parseBudget("--round-budget", options.roundBudget);
+      const { run, gate, to, raised } = approveRun(ctx, ref, { message: options.message, budget, roundBudget }, deps.run);
+      const done = raised ? `${capitalize(raisedText(raised))} for ${run.id}; it moves to ${to}.` : `Approved the ${gate} gate of ${run.id}; it moves to ${to}.`;
       return continueRun(ctx, run, to, done, options, deps);
     },
     deps.run,

@@ -31,6 +31,8 @@ export interface BudgetReached {
   spentUsd: number;
   maxUsd: number;
   spend: Spend;
+  /** The round's limit, when it is reached too: raising only the run's would stop the run again at once. */
+  also?: { limit: "round"; spentUsd: number; maxUsd: number };
 }
 
 const PLANNING = ["triage", "refine", "critic"];
@@ -101,22 +103,26 @@ export function runSpend(store: Store, runId: string, events = store.listEvents(
   return { run: spendOf(agents, starts), round: spendOf(since ? agents.filter((a) => a.started_at >= since) : agents, starts) };
 }
 
+/** Every limit in `limits` that `spend` has reached, the run's first. A limit is reached at its amount. */
+export function reachedLimits(limits: BudgetLimits, spend: { run: Spend; round: Spend }): Omit<BudgetReached, "also">[] {
+  return [
+    ...(limits.run_usd !== undefined && spend.run.totalUsd >= limits.run_usd ? [{ limit: "run" as const, spentUsd: spend.run.totalUsd, maxUsd: limits.run_usd, spend: spend.run }] : []),
+    ...(limits.round_usd !== undefined && spend.round.totalUsd >= limits.round_usd
+      ? [{ limit: "round" as const, spentUsd: spend.round.totalUsd, maxUsd: limits.round_usd, spend: spend.round }]
+      : []),
+  ];
+}
+
 /**
- * Whether the run has reached a limit, the run's first: what parks it before its next agent turn.
- * With no budget in the config this reads nothing.
+ * Whether the run has reached a limit, the run's first, with the round's as `also` when both are:
+ * what parks it before its next agent turn. With no budget in the config this reads nothing.
  */
 export function budgetReached(store: Store, config: FactoryConfig, runId: string): BudgetReached | undefined {
   if (config.budget.run_usd === undefined && config.budget.round_usd === undefined) return undefined;
   const events = store.listEvents(runId);
-  const limits = budgetLimits(config, events);
-  const spend = runSpend(store, runId, events);
-  if (limits.run_usd !== undefined && spend.run.totalUsd >= limits.run_usd) {
-    return { limit: "run", spentUsd: spend.run.totalUsd, maxUsd: limits.run_usd, spend: spend.run };
-  }
-  if (limits.round_usd !== undefined && spend.round.totalUsd >= limits.round_usd) {
-    return { limit: "round", spentUsd: spend.round.totalUsd, maxUsd: limits.round_usd, spend: spend.round };
-  }
-  return undefined;
+  const [first, second] = reachedLimits(budgetLimits(config, events), runSpend(store, runId, events));
+  if (!first) return undefined;
+  return second ? { ...first, also: { limit: "round", spentUsd: second.spentUsd, maxUsd: second.maxUsd } } : first;
 }
 
 export const usd = (value: number) => `$${value.toFixed(2)}`;
@@ -136,5 +142,6 @@ export function budgetReason(reached: BudgetReached): string {
       .map(([role, cost]) => `${role} ${usd(cost)}`),
   ];
   const what = reached.limit === "run" ? "budget reached" : "round budget reached";
-  return `${what}: ${usd(reached.spentUsd)} of ${usd(reached.maxUsd)}${parts.length ? ` (${parts.join(", ")})` : ""}`;
+  const also = reached.also ? `; round budget reached too: ${usd(reached.also.spentUsd)} of ${usd(reached.also.maxUsd)} in this round` : "";
+  return `${what}: ${usd(reached.spentUsd)} of ${usd(reached.maxUsd)}${parts.length ? ` (${parts.join(", ")})` : ""}${also}`;
 }

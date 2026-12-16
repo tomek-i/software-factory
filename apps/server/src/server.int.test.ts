@@ -460,11 +460,14 @@ describe("runs", () => {
 
         expect((await call(app, "GET", base)).json().run).toMatchObject({ budgetReached: { limit: "run", spentUsd: 2, maxUsd: 1.5 } });
         expect((await call(app, "POST", `${base}/approve`, { ...shown, budget: "4" })).json()).toEqual({ error: "budget must be a positive number." });
-        expect((await call(app, "POST", `${base}/approve`, { ...shown, budget: 1.9 })).json().error).toBe(`Run ${run.id} has spent $2.00: a budget of $1.90 would stop it again at once.`);
+        expect((await call(app, "POST", `${base}/approve`, { ...shown, roundBudget: -1 })).json()).toEqual({ error: "roundBudget must be a positive number." });
+        expect((await call(app, "POST", `${base}/approve`, { ...shown, budget: 1.9 })).json().error).toBe(
+          `Run ${run.id} would stop again at once: --budget $1.90 is not above the $2.00 it has spent.`,
+        );
 
         const approved = await call(app, "POST", `${base}/approve`, { ...shown, budget: 4 });
 
-        expect(approved.json()).toMatchObject({ run: { state: "build" }, to: "build", budget: { limit: "run", maxUsd: 4 } });
+        expect(approved.json()).toMatchObject({ run: { state: "build" }, to: "build", raised: { run_usd: 4 } });
         expect(s.store.listEvents(run.id).at(-1)?.data).toMatchObject({ raisedBudget: { run_usd: 4 } });
       },
       GIT_TEST_TIMEOUT,

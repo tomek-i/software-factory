@@ -176,6 +176,22 @@ describe("budgetReached and StageContext.overBudget", () => {
     expect(budgetReached(under.store, under.ctx.deps.config, under.run.id)).toBeUndefined();
 
     const both = spent({ run_usd: 5, round_usd: 3 }, [["builder", 6]]);
-    expect(budgetReached(both.store, both.ctx.deps.config, both.run.id)).toMatchObject({ limit: "run", spentUsd: 6, maxUsd: 5 });
+    expect(budgetReached(both.store, both.ctx.deps.config, both.run.id)).toMatchObject({ limit: "run", spentUsd: 6, maxUsd: 5, also: { limit: "round", spentUsd: 6, maxUsd: 3 } });
+
+    const round = spent({ run_usd: 10, round_usd: 3 }, [["builder", 6]]);
+    const reached = budgetReached(round.store, round.ctx.deps.config, round.run.id);
+    expect(reached).toMatchObject({ limit: "round", spentUsd: 6, maxUsd: 3 });
+    expect(reached?.also).toBeUndefined();
+  });
+
+  it("says in the reason when the round's limit is reached too", () => {
+    const { ctx, current, lastMove } = spent({ run_usd: 5, round_usd: 3 }, [["builder", 6]]);
+
+    ctx.overBudget(current);
+
+    expect(lastMove()).toMatchObject({
+      reason: "budget reached: $6.00 of $5.00 (builder $6.00 over 1 round); round budget reached too: $6.00 of $3.00 in this round",
+      data: { budget: { limit: "run", also: { limit: "round", spentUsd: 6, maxUsd: 3 } } },
+    });
   });
 });

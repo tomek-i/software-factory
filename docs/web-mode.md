@@ -37,8 +37,9 @@ What you can do with a waiting run:
 - **Send back to…** an earlier working stage (refine, build or review, whichever come before the gate), with a message.
   It is hidden at a gate with none before it (triage).
 - **Raise budget…** for a run that stopped at its budget (see [Pipeline: Budget](pipeline.md#budget)).
-  - It says what the run spent of which limit, and takes the new limit in USD, with an optional note.
-  - The new limit is for this run only, and must be above what it spent; the run goes back to the stage it stopped in.
+  - It says what the run spent of each limit it reached, and takes a new amount in USD for each, with an optional note.
+  - When both the run's and the round's limit were reached, it asks for both, so the run does not stop again at once.
+  - The new limits are for this run only, and each must be above what it spent; the run goes back to the stage it stopped in.
 - **Resume** a run parked outside a gate, such as a failed agent, to a stage you pick, with a reason.
   - Each target says what happens and what runs again.
   - Picking intake or triage warns that triage, the spec critic and the build all run again, at a cost.

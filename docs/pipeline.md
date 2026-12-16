@@ -113,10 +113,14 @@ The issue writer runs only for `factory new`, and refine only for an issue triag
 - The reason says what was spent, of which limit, and on what.
   For example `budget reached: $10.40 of $10.00 (builder $7.10 over 3 rounds, reviews $2.60, planning $0.70)`.
   At the round's limit it begins `round budget reached` and counts only the current round.
+  When both limits are reached, it names the run's and adds `round budget reached too: $8.00 of $7.00 in this round`.
 - What a round is: [Configuration: budget](configuration.md#budget).
-- `factory approve <run> --budget <usd>` raises the limit that stopped the run, for this run only, and sends it back to the stage it stopped in.
-  It then goes on until it has spent the new amount.
-  The new amount must be above what the run has already spent.
+- `factory approve <run>` raises the limits for this run only, and sends it back to the stage it stopped in:
+  - `--budget <usd>` raises the run's limit (`budget.run_usd`);
+  - `--round-budget <usd>` raises the round's limit (`budget.round_usd`).
+- The approval is refused unless the raised limits leave the run under every limit.
+  So when both limits are reached, give both options; and each new amount must be above what the run has spent against it.
+  The run then goes on until it reaches one of its limits again.
 - `factory resume` works as for any other stop.
   A run still over its budget stops again before its next agent turn.
 - The learner runs after the merge, so a run over its budget is not stopped there: it only goes without lessons.

@@ -30,7 +30,9 @@ function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFee
       "",
       style.attention(budgetReached.reason),
       style.hint(
-        `Raise it for this run with \`factory approve ${run.id} --budget <usd>\`, or resume it as is with \`factory resume\`, which stops it again before its next agent turn.`,
+        `Raise it for this run with \`factory approve ${run.id} ${[budgetReached.limit, budgetReached.also?.limit]
+          .flatMap((limit) => (limit === "run" ? ["--budget <usd>"] : limit === "round" ? ["--round-budget <usd>"] : []))
+          .join(" ")}\`, or resume it as is with \`factory resume\`, which stops it again before its next agent turn.`,
       ),
     );
   }

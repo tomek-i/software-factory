@@ -43,13 +43,18 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   const [to, setTo] = useState<RunState | "">(firstTarget ?? "");
   // A cap stopped the run: resumed with the same counters, it would stop again at once.
   const [resetLoops, setResetLoops] = useState(!!run.capReached);
-  // The new limit for a run that stopped at its budget, as typed.
-  const [budget, setBudget] = useState("");
+  // The new limits for a run that stopped at its budget, as typed: the run's and the round's.
+  const [budget, setBudget] = useState({ run: "", round: "" });
   const helpId = useId();
+  // Every limit that stopped a run at its budget: raising only one would stop it again at once.
+  const reached = run.state === "needs_human" && !run.waitingGate && run.budgetReached ? [run.budgetReached, ...(run.budgetReached.also ? [run.budgetReached.also] : [])] : [];
   const act = useMutation({
     mutationFn: (m: Exclude<Mode, "checks">) => {
       if (m === "approve") return api.approve(run, message.trim() || undefined);
-      if (m === "budget") return api.approve(run, message.trim() || undefined, Number(budget));
+      if (m === "budget") {
+        const raise = (limit: "run" | "round") => (reached.some((r) => r.limit === limit) ? Number(budget[limit]) : undefined);
+        return api.approve(run, message.trim() || undefined, { budget: raise("run"), roundBudget: raise("round") });
+      }
       if (m === "reject") return api.reject(run, message);
       if (m === "resume") return api.resume(run, to as RunState, message, resetLoops);
       return api.cancel(run, message.trim() || undefined);
@@ -84,7 +89,7 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
       setTo(firstTarget ?? "");
       setResetLoops(!!run.capReached);
     }
-    if (m === "budget") setBudget("");
+    if (m === "budget") setBudget({ run: "", round: "" });
     setMode(m);
   };
   /** Open the resume form for the builder, with the failure as its editable message and fresh loops. */
@@ -159,8 +164,8 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   if (mode === "checks") return <FailedChecks run={run} onBack={() => setMode(undefined)} onSendToBuilder={toBuilder ? sendToBuilder : undefined} />;
 
   const submitLabel = { approve: approveLabel, budget: "Raise budget", reject: "Reject", resume: gate ? "Send back" : "Resume", cancel: "Cancel run" }[mode];
-  // A budget no higher than what is spent would stop the run again at once; the server refuses it too.
-  const budgetTooLow = mode === "budget" && !(Number(budget) > (stopped?.spentUsd ?? 0));
+  // A limit no higher than what is spent would stop the run again at once; the server refuses it too.
+  const budgetTooLow = mode === "budget" && reached.some((r) => !(Number(budget[r.limit]) > r.spentUsd));
   const help = to ? TARGET_HELP[to] : undefined;
   return (
     <form className="space-y-2" onSubmit={submit} aria-label={submitLabel}>
@@ -202,23 +207,26 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
       )}
       {mode === "budget" && stopped && (
         <div className="space-y-1">
-          <label className="flex flex-wrap items-center gap-2 text-sm">
-            New {stopped.limit === "run" ? "budget for this run" : "budget for each round of this run"} (USD)
-            <Input
-              type="number"
-              className="w-28"
-              min={0}
-              step="any"
-              placeholder={String(Math.ceil(stopped.maxUsd * 2))}
-              value={budget}
-              onChange={(e) => setBudget(e.target.value)}
-              aria-describedby={helpId}
-              autoFocus
-            />
-          </label>
+          {reached.map((r, i) => (
+            <label key={r.limit} className="flex flex-wrap items-center gap-2 text-sm">
+              New {r.limit === "run" ? "budget for this run" : "budget for each round of this run"} (USD)
+              <Input
+                type="number"
+                className="w-28"
+                min={0}
+                step="any"
+                placeholder={String(Math.ceil(r.maxUsd * 2))}
+                value={budget[r.limit]}
+                onChange={(e) => setBudget({ ...budget, [r.limit]: e.target.value })}
+                aria-describedby={helpId}
+                autoFocus={i === 0}
+              />
+            </label>
+          ))}
           <p id={helpId} className="text-xs text-muted-foreground">
-            It spent ${stopped.spentUsd.toFixed(2)} of ${stopped.maxUsd.toFixed(2)}
-            {stopped.limit === "round" ? " in this round" : ""}. The new limit is for this run only: it goes back to the stage it stopped in, and on until it reaches the new limit.
+            {reached.map((r) => `It spent $${r.spentUsd.toFixed(2)} of $${r.maxUsd.toFixed(2)}${r.limit === "round" ? " in this round" : ""}. `).join("")}
+            The new {reached.length > 1 ? "limits are" : "limit is"} for this run only: it goes back to the stage it stopped in, and on until it reaches{" "}
+            {reached.length > 1 ? "one of them" : "it"}.
           </p>
         </div>
       )}
