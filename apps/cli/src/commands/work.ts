@@ -203,6 +203,19 @@ export function describeSchedulerEvent(event: SchedulerEvent, style: Style): str
       );
     case "audit_failed":
       return prefix(event.project)(style.attention(`Audit could not start: ${event.error}`));
+    case "synced": {
+      // Every couple of minutes per project: only worth a line when something changed.
+      const lines = [
+        ...(event.added || event.closed
+          ? [`Synced with GitHub: ${event.added} new issue${event.added === 1 ? "" : "s"}, ${event.closed} closed.`]
+          : []),
+        ...event.reconciled,
+        ...event.retriaged.map((r) => `#${r.issue}: ${r.authors.map((a) => `@${a}`).join(", ")} answered on GitHub; run ${style.detail(r.runId)} goes back to triage.`),
+      ];
+      return lines.length ? prefix(event.project)(lines.join("\n")) : undefined;
+    }
+    case "sync_failed":
+      return prefix(event.project)(style.attention(`Could not sync with GitHub: ${event.error}. Trying again next interval.`));
     case "stopping":
       return event.now
         ? style.attention(`Stopping now: interrupted ${event.interrupted} run${event.interrupted === 1 ? "" : "s"}.`)

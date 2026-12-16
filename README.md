@@ -64,6 +64,10 @@ Runs read the config from your default branch on GitHub, so push it before the f
 
 Rather click than type? `factory serve` opens the web app, where you queue issues, watch runs and approve them.
 
+`factory work` and `factory serve` sync each project with GitHub every `github.poll_interval_sec` (default 120 seconds): new and closed issues, merged or closed PRs, and answers to triage questions.
+Only a comment by the issue's author or a trusted author counts as an answer.
+It is added to the issue's description under `## Answers`, and the run goes back to triage ([Syncing with GitHub](docs/runs.md#syncing-with-github)).
+
 Everything else: [Using the factory](docs/usage.md).
 
 ## Requirements

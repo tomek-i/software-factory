@@ -187,7 +187,9 @@ Whose issues and comments count as the spec. See [Trust](trust.md).
   Every started run counts, cancelled and rejected ones included.
   When it holds queued issues back, `factory status`, `factory issues`, `factory work` and the web app (header, Inbox and Backlog) say so, and when the next one can start.
   See [Its limits](runs.md#its-limits).
-- `poll_interval_sec` is accepted but not used yet.
+- `poll_interval_sec` (default 120, at least 30): how often `factory work` and `factory serve` sync each project with GitHub.
+  Each time they sync the issues, finish runs whose PR or issue was closed there, and send back to triage the runs whose questions were answered on the issue.
+  See [Syncing with GitHub](runs.md#syncing-with-github).
 
 ### Status labels
 

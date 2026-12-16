@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isTerminal, isTrustedIssue, STAGES, type FactoryConfig, type Gate, type RunState } from "@factory/shared";
@@ -271,31 +272,71 @@ export function resumeRun(
  * comments, so an answer given here is added to the body under `## Answers` first. The body is
  * fetched from GitHub just before, so an edit the author made since the last sync is kept; one saved
  * in the seconds between that fetch and the edit is lost, as GitHub has no conditional edit. If
- * GitHub refuses the edit this throws, and the run keeps waiting. Nothing after the edit asks
- * GitHub, so a failure can't leave the answer added while the run still waits for it.
+ * GitHub refuses the edit this throws, and the run keeps waiting. The trusted config is read and the
+ * lease checked before the edit, so only a run moved concurrently can fail the move after it (and
+ * that run no longer waits). Should the move fail anyway, a retry finds this round's answers already
+ * in the body (`answersMarker`) and does not add them again; the answering worker retries every poll
+ * interval, so this matters.
  */
-export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: string }, deps: ServiceDeps = {}): { run: Run } {
+export function answerRun(
+  ctx: ServiceContext,
+  ref: string,
+  options: {
+    answer?: string;
+    /** Where the answer came from, for the run's event; the web by default. */
+    source?: string;
+  },
+  deps: ServiceDeps = {},
+): { run: Run } {
   const { store, project } = ctx;
   const target = findRun(store, project, ref);
   const waiting = (run: Run) => {
     if (run.state !== "needs_info") throw new ServiceError(`Run ${run.id} is not waiting for its author's answers (it is ${run.state}).`);
   };
   waiting(target);
+  // Everything that can fail before the move is done before the edit (see above).
+  const machine = new RunMachine(store, trustedConfig(project, ctx.config, deps.run));
+  const leased = (run: Run) => {
+    if (run.lease_owner !== null && run.lease_expires_at !== null && run.lease_expires_at > new Date().toISOString()) {
+      throw new ServiceError(`Run ${run.id} is being driven by ${run.lease_owner}; try again once it has stopped.`);
+    }
+  };
+  leased(target);
   // The operator's text, but posted on GitHub all the same: no pings, and no spec section of its own.
   const answer = options.answer && quietMentions(withoutMarkers(options.answer)).trim();
   if (answer && target.issue_number !== null) {
     fetchIssue(store, project, target.issue_number, deps.run);
     // Asking GitHub takes seconds: a `factory run` elsewhere may have moved the run on meanwhile.
-    waiting(store.getRun(target.id)!);
+    const current = store.getRun(target.id)!;
+    waiting(current);
+    leased(current);
     const issue = store.getIssue(project.id, target.issue_number)!;
-    const body = `${issue.body.trimEnd()}\n\n## Answers\n\n${answer}\n`;
-    (deps.github ?? ghPort(project, deps.run)).editIssueBody(target.issue_number, body);
-    const { number, title, state, author, labels, label_colors, url, gh_updated_at } = issue;
-    store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
+    // Marked with the round of questions and the answer itself: an earlier try may have added this
+    // very answer without moving the run, or another worker answered the same comments. Another
+    // round's answer, or a different answer to this round, has another marker and is still added.
+    const round = store.listEvents(target.id).findLast((e) => e.to_state === "needs_info")?.id;
+    const marker = round === undefined ? undefined : answersMarker(target.id, round, answer);
+    if (!marker || !issue.body.includes(marker)) {
+      const body = `${issue.body.trimEnd()}\n\n## Answers\n\n${marker ? `${marker}\n` : ""}${answer}\n`;
+      (deps.github ?? ghPort(project, deps.run)).editIssueBody(target.issue_number, body);
+      const { number, title, state, author, labels, label_colors, url, gh_updated_at } = issue;
+      store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
+    }
   }
-  const reason = answer ? "triage again: answered from the web" : "triage again from the web";
-  new RunMachine(store, trustedConfig(project, ctx.config, deps.run)).transition(target.id, "triage", { reason });
+  const source = options.source ?? "from the web";
+  const reason = answer ? `triage again: answered ${source}` : `triage again ${source}`;
+  machine.transition(target.id, "triage", { reason });
   return { run: store.getRun(target.id)! };
+}
+
+/**
+ * Hidden marker on the answers added for one round of a run's questions, `round` being the id of the
+ * event that moved the run into `needs_info`, and to the answer, by a short hash of its text. GitHub
+ * doesn't show it.
+ */
+export function answersMarker(runId: string, round: number, answer: string): string {
+  const hash = createHash("sha256").update(answer).digest("hex").slice(0, 12);
+  return `<!-- factory:answers:${runId}:${round}:${hash} -->`;
 }
 
 /** What happened to the screenshots release of a run that ended. */

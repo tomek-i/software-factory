@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
-import { driveIssue, loadConfig, runCommand, runDirOf, Store, type CommandRunner, type GithubPort, type ProjectContext, type PullRequestCheck } from "@factory/core";
+import { answersMarker, driveIssue, loadConfig, runCommand, runDirOf, Store, type CommandRunner, type GithubPort, type ProjectContext, type PullRequestCheck } from "@factory/core";
 import { factoryConfigSchema } from "@factory/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup, TRIAGE } from "../../../packages/core/test/driver-setup.js";
@@ -513,7 +513,8 @@ describe("runs", () => {
         const answered = await call(app, "POST", `${base}/answer`, { ...shown, answer: "CSV, please." });
 
         expect(answered.json()).toMatchObject({ run: { state: "triage" }, continuation: "ready" });
-        expect(s.issueBody.text).toBe("Please add feature.txt.\n\n## Answers\n\nCSV, please.\n");
+        const round = s.store.listEvents(run.id).findLast((e) => e.to_state === "needs_info")!.id;
+        expect(s.issueBody.text).toBe(`Please add feature.txt.\n\n## Answers\n\n${answersMarker(run.id, round, "CSV, please.")}\nCSV, please.\n`);
         expect((await call(app, "POST", `${base}/answer`, shown)).statusCode).toBe(409);
       },
       GIT_TEST_TIMEOUT,

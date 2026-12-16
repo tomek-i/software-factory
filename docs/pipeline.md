@@ -96,6 +96,7 @@ The issue writer runs only for `factory new`, and refine only for an issue triag
   Only a per-run `--unsafe` lifts them, and it can never be set in config. See [Hard rules](#hard-rules).
 - **Questions**: triage and the spec critic can ask the issue's author.
   The run waits in `needs_info` until the author answers.
+  `factory work` and `factory serve` send it back to triage once the issue's author or a trusted author answers in a comment ([Syncing with GitHub](runs.md#syncing-with-github)).
 - **Evidence**: a state change needs proof.
   For example, reviews only start when the commit that passed the quality gate is the branch's current HEAD.
 

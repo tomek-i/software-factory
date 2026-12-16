@@ -49,6 +49,8 @@ function scheduler(projects: Project[], overrides: Partial<SchedulerOptions> = {
     open: (entry) => projects.find((p) => p.entry.path === entry.path)!.ctx,
     trustedConfig: (ctx) => projects.find((p) => p.ctx === ctx)!.trusted,
     fetchIssue: () => {},
+    syncIssues: () => ({ open: 0, closed: 0 }),
+    reconcile: () => [],
     drive,
     audits: (ctx) => projects.find((p) => p.ctx === ctx)!.past,
     audit: (ctx, signal) =>
@@ -142,6 +144,8 @@ describe("Scheduler: audits", () => {
     recent.past.push({ status: "complete", started_at: "2026-11-26T10:00:00Z" });
     const reads: string[] = [];
     const t = scheduler([off, recent], {
+      // The sync reads the config for its own interval; only the audit's reads are counted here.
+      sync: false,
       trustedConfig: (ctx) => {
         const p = [off, recent].find((x) => x.ctx === ctx)!;
         reads.push(p.name);

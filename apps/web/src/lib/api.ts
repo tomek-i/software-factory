@@ -330,7 +330,9 @@ export type ServerEvent =
   | { type: "stopping"; now: boolean; interrupted: number }
   | { type: "audit_started"; project: string }
   | { type: "audit_finished"; project: string; status: AuditStatus; findings: number }
-  | { type: "audit_failed"; project: string; error: string };
+  | { type: "audit_failed"; project: string; error: string }
+  | { type: "synced"; project: string; open: number; added: number; closed: number; reconciled: string[]; retriaged: { issue: number; runId: string; authors: string[] }[] }
+  | { type: "sync_failed"; project: string; error: string };
 
 /** An error the server explained, or no session. */
 export type SettingKind =

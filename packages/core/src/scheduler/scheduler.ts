@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { isTerminal, STAGES, type FactoryConfig, type RunState } from "@factory/shared";
+import { isTerminal, isTrustedAuthor, STAGES, type FactoryConfig, type RunState } from "@factory/shared";
 import { FactoryEvents, type FactoryEvent } from "../events.js";
-import { fetchIssue } from "../github/issues.js";
-import type { GithubPort } from "../github/port.js";
+import { fetchIssue, syncIssues, type SyncResult } from "../github/issues.js";
+import { FACTORY_MARKER_PREFIX, ghPort, type GithubPort, type IssueComment } from "../github/port.js";
 import type { DriveOutcome } from "../pipeline/driver.js";
 import { listRegistered, type RegistryEntry } from "../registry.js";
 import { pausedNotification } from "../notify/message.js";
@@ -10,7 +10,8 @@ import { notifyAll, type NotifyDeps } from "../notify/notify.js";
 import { auditDue, listAudits, type AuditRecord } from "../security/audit.js";
 import { auditProject } from "../service/audit.js";
 import { openRegisteredProject, type ProjectContext } from "../service/project.js";
-import { driveIssue, trustedConfig, type DriveDeps, type Driven, type DriveOptions } from "../service/runs.js";
+import { reconcileAndSweep, reportLines } from "../service/reconcile.js";
+import { answerRun, driveIssue, trustedConfig, type DriveDeps, type Driven, type DriveOptions } from "../service/runs.js";
 import type { Project, Run } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 import { atStartLimit, startLimit, waitingToStart, type StartLimit } from "./start-limit.js";
@@ -28,6 +29,20 @@ export type DriveFn = (ctx: ProjectContext, number: number, options: DriveOption
 
 /** Scans a project's default branch (`auditProject` outside tests); records a failed scan rather than throwing. */
 export type AuditFn = (ctx: ProjectContext, signal: AbortSignal) => Promise<AuditRecord>;
+
+/**
+ * Adds an answer to the issue and sends its run waiting in `needs_info` back to triage (`answerRun`
+ * outside tests); `source` says where the answer came from.
+ */
+export type AnswerFn = (ctx: ProjectContext, runId: string, answer: string, source: string) => void;
+
+/** A run sent back to triage because its issue's author (or a trusted author) answered on GitHub. */
+export interface Retriaged {
+  issue: number;
+  runId: string;
+  /** Who answered. */
+  authors: string[];
+}
 
 export type SchedulerEvent =
   /** Progress of a run the scheduler drives. */
@@ -51,7 +66,14 @@ export type SchedulerEvent =
   | { type: "audit_started"; project: string }
   | { type: "audit_finished"; project: string; status: AuditRecord["status"]; findings: number }
   /** git could not give the audit a checkout; tried again after a cooldown. */
-  | { type: "audit_failed"; project: string; error: string };
+  | { type: "audit_failed"; project: string; error: string }
+  /**
+   * A project's issues were synced with GitHub (every `github.poll_interval_sec`): `added` issues are
+   * new in the backlog, `closed` were closed on GitHub; `reconciled` are reconcileAndSweep's lines.
+   */
+  | { type: "synced"; project: string; open: number; added: number; closed: number; reconciled: string[]; retriaged: Retriaged[] }
+  /** The sync could not reach GitHub (or the project has no repository there); tried again next interval. */
+  | { type: "sync_failed"; project: string; error: string };
 
 export interface SchedulerStatus {
   running: { project: string; issue: number; runId?: string }[];
@@ -90,6 +112,13 @@ export interface SchedulerOptions {
   audit?: AuditFn;
   /** A project's past audits, for `security.audit_schedule`; `listAudits` by default. */
   audits?: (ctx: ProjectContext) => Pick<AuditRecord, "status" | "started_at">[];
+  /** `false`: never sync with GitHub, for tests of the rest that count what it reads. On by default. */
+  sync?: boolean;
+  /** Mirrors a project's issues from GitHub (`syncIssues` by default), every `github.poll_interval_sec`. */
+  syncIssues?: (ctx: ProjectContext) => SyncResult;
+  /** Finishes runs whose PR or issue was closed on GitHub, then sweeps; its lines (`reconcileAndSweep` by default). */
+  reconcile?: (ctx: ProjectContext) => string[];
+  answer?: AnswerFn;
   onEvent?: (event: SchedulerEvent) => void;
   tickMs?: number;
   /** For tests: how the usage-limit notification is sent. */
@@ -115,6 +144,12 @@ interface Opened {
   audits?: { value: Pick<AuditRecord, "status" | "started_at">[]; at: number };
   /** When to look again whether a scheduled audit is due: reading the schedule fetches the default branch. */
   auditCheckAt?: number;
+  /** When to sync it with GitHub next; unset until the first sync, which is due straight away. */
+  pollAt?: number;
+  /** Why its last sync failed, so the same failure is said once, not every interval. */
+  syncError?: string;
+  /** The warnings of its last reconcile, so one that persists is said once. */
+  syncWarnings?: Set<string>;
 }
 
 interface Auditing {
@@ -153,6 +188,8 @@ export class Scheduler {
   private readonly auditRequested = new Map<string, string>();
   /** Why a project's last audit could not start, by path, until the next one does. */
   private readonly auditFailed = new Map<string, { project: string; error: string }>();
+  /** Why checking a waiting run's issue for answers last failed, by project and issue, so it is said once. */
+  private readonly answerErrors = new Map<string, string>();
   private pausedUntil?: number;
   private stopping?: "drain" | "now";
   private wake?: () => void;
@@ -250,14 +287,18 @@ export class Scheduler {
 
   private pick(): void {
     this.checkStopRequest();
+    // A worker that is stopping is about to exit: syncing would only delay it.
     if (this.stopping) return;
     const now = this.now();
+    const projects = this.openProjects();
+    // Before the usage-limit pause: that pause is for Claude, not GitHub, so the backlog stays current
+    // through it. A run sent back to triage meanwhile waits for the pause to end like any other.
+    this.syncProjects(projects, now);
     if (this.pausedUntil !== undefined) {
       if (now < this.pausedUntil) return;
       this.pausedUntil = undefined;
       this.emit({ type: "resumed" });
     }
-    const projects = this.openProjects();
     this.reviewStartLimits(projects, now);
     if (this.busy() >= this.maxRuns) return;
 
@@ -273,6 +314,117 @@ export class Scheduler {
     }
     // After the runs, which come first for the slots.
     this.pickAudits(projects, now);
+  }
+
+  /**
+   * Every `github.poll_interval_sec` (from the default branch's config), per project, do what
+   * `factory sync` and `factory status` do: sync the issues, then finish the runs whose PR or issue
+   * was closed on GitHub and clean up. Then send back to triage the runs whose questions were
+   * answered on GitHub. A failure is said and tried again next interval; it never throws.
+   */
+  private syncProjects(projects: Opened[], now: number): void {
+    if (this.options.sync === false) return;
+    for (const project of projects) {
+      if (now < (project.pollAt ?? 0)) continue;
+      // An unreadable config is said by config(), and its sync tried once it can be read.
+      const config = this.config(project, now);
+      if (!config) continue;
+      project.pollAt = now + config.github.poll_interval_sec * 1000;
+      try {
+        this.syncProject(project, config);
+      } catch (err) {
+        this.syncFailed(project, err);
+      }
+    }
+  }
+
+  private syncProject(project: Opened, config: FactoryConfig): void {
+    const { ctx } = project;
+    const { store, project: row } = ctx;
+    const openNumbers = () => new Set(store.listIssues({ project_id: row.id, state: "open" }).map((i) => i.number));
+    const before = openNumbers();
+    let synced: SyncResult;
+    try {
+      synced = (this.options.syncIssues ?? ((c: ProjectContext) => syncIssues(c.store, c.project, this.options.run)))(ctx);
+    } catch (err) {
+      // Reconciling asks the same GitHub: it waits for the next interval with the sync.
+      this.syncFailed(project, err);
+      return;
+    }
+    project.syncError = undefined;
+    const added = [...openNumbers()].filter((n) => !before.has(n)).length;
+    // The working-copy config, as `factory sync` and `factory status` use it.
+    const reconcile =
+      this.options.reconcile ??
+      ((c: ProjectContext) => reportLines(reconcileAndSweep(c.store, c.project, c.config, { run: this.options.run, github: this.options.github?.(c.project) })));
+    const lines = reconcile(ctx);
+    // A warning that persists (GitHub unreachable for reconcile, a worktree that can't be removed) is
+    // said once, not every interval; it is said again once it has cleared and comes back.
+    const warnings = new Set(lines.filter((l) => l.startsWith("warning:")));
+    const reconciled = lines.filter((l) => !warnings.has(l) || !project.syncWarnings?.has(l));
+    project.syncWarnings = warnings;
+    const retriaged = this.answeredRuns(project, config);
+    this.emit({ type: "synced", project: row.name, open: synced.open, added, closed: synced.closed, reconciled, retriaged });
+  }
+
+  private syncFailed(project: Opened, err: unknown): void {
+    const error = (err as Error).message?.split("\n")[0] ?? String(err);
+    // Said once, however many intervals it keeps failing the same way.
+    if (project.syncError !== error) this.emit({ type: "sync_failed", project: project.ctx.project.name, error });
+    project.syncError = error;
+  }
+
+  /**
+   * Send back to triage the project's runs waiting for answers (`needs_info`) whose issue got a
+   * comment since the questions were asked, from the issue's author or a trusted author. Triage reads
+   * the issue's body, not its comments, so the answers are added to the body (`answerRun`). The
+   * factory's own comments never count, whoever's account posted them: they carry its marker. A run
+   * whose issue is not queued, or that lifted the hard rules (`unsafe`), is left to a person, as
+   * recovery leaves it.
+   */
+  private answeredRuns(project: Opened, config: FactoryConfig): Retriaged[] {
+    const { ctx } = project;
+    const { store, project: row } = ctx;
+    const retriaged: Retriaged[] = [];
+    let github: GithubPort | undefined;
+    for (const run of store.listRuns({ project_id: row.id, states: ["needs_info"] })) {
+      if (run.issue_number === null || run.unsafe) continue;
+      const issue = store.getIssue(row.id, run.issue_number);
+      if (issue?.state !== "open" || !issue.queued_at) continue;
+      const askedAt = Date.parse(store.listEvents(run.id).findLast((e) => e.to_state === "needs_info")?.created_at ?? "");
+      if (Number.isNaN(askedAt)) continue;
+      const key = keyOf(project, run.issue_number);
+      try {
+        github ??= this.options.github?.(row) ?? ghPort(row, this.options.run);
+        const comments = github.issueComments(run.issue_number);
+        const since = questionsPostedAt(comments, run.id, askedAt);
+        const answers = comments.filter(
+          (c) =>
+            !c.factory &&
+            Date.parse(c.createdAt) > since &&
+            c.body.trim() !== "" &&
+            // A deleted account is "ghost" whoever it was: it can't be told apart from the issue's author.
+            c.author !== DELETED_ACCOUNT &&
+            ((issue.author !== DELETED_ACCOUNT && c.author.toLowerCase() === issue.author.toLowerCase()) || isTrustedAuthor(config, c.author)),
+        );
+        this.answerErrors.delete(key);
+        if (answers.length === 0) continue;
+        const authors = [...new Set(answers.map((c) => c.author))];
+        const source = `in a GitHub comment by ${authors.map((a) => `@${a}`).join(", ")}`;
+        const answer =
+          this.options.answer ??
+          ((c: ProjectContext, runId: string, text: string, from: string) =>
+            void answerRun(c, runId, { answer: text, source: from }, { run: this.options.run, github: this.options.github?.(c.project) }));
+        answer(ctx, run.id, answers.map((c) => c.body.trim()).join("\n\n"), source);
+        retriaged.push({ issue: run.issue_number, runId: run.id, authors });
+      } catch (err) {
+        const message = `could not check the issue for answers: ${(err as Error).message?.split("\n")[0] ?? String(err)}`;
+        // Said once, however many intervals it keeps failing the same way.
+        if (this.answerErrors.get(key) !== message) this.emit({ type: "notice", project: row.name, issue: run.issue_number, message });
+        this.answerErrors.set(key, message);
+      }
+    }
+    return retriaged;
   }
 
   /**
@@ -559,7 +711,7 @@ export class Scheduler {
     const events = new FactoryEvents();
     events.on((event) => this.emit({ type: "run", project: name, issue, event }));
     const drive = this.options.drive ?? driveIssue;
-    // Never re-triage: only a person (or the issue's author, #21) can say the questions were answered.
+    // Never re-triage here: only a person, or an answer on GitHub (see answeredRuns), says the questions were answered.
     const options: DriveOptions = { runId, retriage: false };
     const deps: DriveDeps = {
       owner: this.owner,
@@ -633,6 +785,32 @@ export class Scheduler {
   private emit(event: SchedulerEvent): void {
     this.options.onEvent?.(event);
   }
+}
+
+/** How GitHub names the author of anything a deleted account wrote. */
+const DELETED_ACCOUNT = "ghost";
+// The questions are posted seconds before the run moves into needs_info; much further apart, the
+// comment found is another round's.
+const QUESTIONS_SKEW_MS = 10 * 60_000;
+
+/**
+ * Since when a comment answers the run's latest questions, on GitHub's clock: when its questions
+ * comment (`<!-- factory:<runId>:...-questions -->`) was posted, so the local clock's skew doesn't
+ * matter. When that comment is missing (posting it failed) or is not near `askedAt` (another round's),
+ * `askedAt`, the local time the run moved into needs_info.
+ */
+function questionsPostedAt(comments: IssueComment[], runId: string, askedAt: number): number {
+  const prefix = `${FACTORY_MARKER_PREFIX}${runId}:`;
+  // The latest: an earlier one near askedAt is the previous round's, answered already. Someone pasting
+  // the marker can at worst move this later by the window, delaying an answer; never let one in.
+  const questions = comments
+    .filter((c) => {
+      const body = c.body.trimStart();
+      return c.factory && body.startsWith(prefix) && /^[\w-]+-questions -->/.test(body.slice(prefix.length));
+    })
+    .at(-1);
+  const posted = questions ? Date.parse(questions.createdAt) : NaN;
+  return !Number.isNaN(posted) && Math.abs(posted - askedAt) <= QUESTIONS_SKEW_MS ? posted : askedAt;
 }
 
 function keyOf(project: Opened, issue: number | "audit"): string {

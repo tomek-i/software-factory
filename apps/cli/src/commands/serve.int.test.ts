@@ -45,6 +45,8 @@ function setup() {
     scheduler: {
       trustedConfig: () => factoryConfigSchema.parse({ version: 1 }),
       fetchIssue: () => {},
+      syncIssues: () => ({ open: 0, closed: 0 }),
+      reconcile: () => [],
       drive,
       stopRequest: () => stop,
       tickMs: 5,

@@ -67,7 +67,7 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
   - a run stopped by the usage limit.
 - A run started with `--unsafe` is left for you to continue with `factory run`.
 - Runs waiting for you (`needs_human`) or for the issue's author (`needs_info`) are never picked up.
-- The worker never sends a `needs_info` run back to triage.
+- The worker sends a `needs_info` run back to triage only when the issue gets an answer on GitHub (see [Syncing with GitHub](#syncing-with-github)).
 - To keep the worker off a run, unqueue its issue or cancel the run.
 - Each issue is fetched from GitHub just before its run starts or continues, and work on one closed there stops.
 - An issue starts once per time it is queued.
@@ -75,6 +75,24 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
   To try it again, `factory unqueue` and `factory queue` it, or `factory run` it.
 - Runs are driven exactly as with `factory run`: the same gates, [hard rules](pipeline.md#hard-rules) and trusted authors.
 - The worker never lifts hard rules (no `--unsafe`).
+
+### Syncing with GitHub
+
+- Every `github.poll_interval_sec` (default 120 seconds), per project, the worker does what `factory sync` and `factory status` do.
+  It syncs the issues, then finishes runs whose PR was merged or closed, or whose issue was closed, on GitHub, and cleans up their worktrees.
+  The interval is read from the config on the default branch.
+- New and closed issues show in `factory issues` and the web app's Backlog within one interval.
+- It then looks at each run waiting for answers (`needs_info`) whose issue is open and queued.
+  A comment posted on the issue after the questions sends the run back to triage, if its author is the issue's author or a [trusted author](trust.md#trusted-authors).
+  Anyone else's comment changes nothing.
+- The factory's own comments never count, even when it posts from a trusted account: they carry its hidden marker.
+- Triage reads the issue's description, not its comments, so the answers are added to the description under `## Answers` first, as the web app's **Answer** does.
+  Mentions in them are quoted, so nobody is notified.
+  Each round's answers carry a hidden marker for that round of questions, so a retry never adds them twice, while a later round's answers are always added.
+- A run started with `--unsafe`, or whose issue is not queued, is left waiting for you.
+- A sync that fails (network, rate limit, no GitHub repository) is said once and tried again next interval; it never stops the worker.
+- It keeps syncing while the usage limit pauses the runs, and stops syncing once the worker is stopping.
+- `factory work` prints a line only when something changed: new or closed issues, finished runs, or a run sent back to triage.
 
 ### Its limits
 

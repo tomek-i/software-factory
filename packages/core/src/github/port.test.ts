@@ -381,6 +381,27 @@ describe("ghPort", () => {
     expect(() => ghPort(project, noId.run).findComment(3, "x")).toThrow(/without its id/);
   });
 
+  it("lists an issue's comments with their authors, marking the factory's own", () => {
+    const { calls, run } = fakeGh(
+      JSON.stringify({
+        comments: [
+          { author: { login: "factory-bot" }, body: "<!-- factory:r1:questions -->\nWhich format?", createdAt: "2026-01-01T10:00:00Z" },
+          { author: { login: "alice" }, body: "CSV please", createdAt: "2026-01-01T11:00:00Z" },
+          { author: null, body: "  <!-- factory:refine -->\nspec", createdAt: "2026-01-01T12:00:00Z" },
+        ],
+      }),
+    );
+    expect(ghPort(project, run).issueComments(3)).toEqual([
+      { author: "factory-bot", body: "<!-- factory:r1:questions -->\nWhich format?", createdAt: "2026-01-01T10:00:00Z", factory: true },
+      { author: "alice", body: "CSV please", createdAt: "2026-01-01T11:00:00Z", factory: false },
+      { author: "ghost", body: "  <!-- factory:refine -->\nspec", createdAt: "2026-01-01T12:00:00Z", factory: true },
+    ]);
+    expect(calls[0]).toEqual(["issue", "view", "3", "-R", "o/r", "--json", "comments"]);
+    expect(() => ghPort(project, fakeGh("nope").run).issueComments(3)).toThrow(/unexpected output/);
+    const noDate = fakeGh(JSON.stringify({ comments: [{ author: { login: "alice" }, body: "x", createdAt: "soon" }] }));
+    expect(() => ghPort(project, noDate.run).issueComments(3)).toThrow(/unexpected comment/);
+  });
+
   it("edits a comment through the API, sending the body from a file it removes afterwards", () => {
     let sent = "";
     const calls: string[][] = [];
