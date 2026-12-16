@@ -210,7 +210,7 @@ See [Notifications](notifications.md).
 
 Some limits belong to the machine rather than to a repo, because every factory process on it must agree on them.
 They live in `machine.json` in the factory's data folder, not in `.factory/config.yaml`:
-`%LOCALAPPDATA%\software-factory\machine.json` on Windows, `~/.config/software-factory/machine.json` elsewhere, or in `FACTORY_DATA_DIR`.
+`%LOCALAPPDATA%\software-factory\machine.json` on Windows, `$XDG_CONFIG_HOME/software-factory/machine.json` elsewhere (`~/.config/software-factory/machine.json`), or in `FACTORY_DATA_DIR`.
 
 ```json
 { "check_slots": 2 }
@@ -221,6 +221,7 @@ They live in `machine.json` in the factory's data folder, not in `.factory/confi
   - It is separate from `concurrency.max_runs` and `--max-runs`.
   - The environment variable `FACTORY_CHECK_SLOTS` overrides it for the processes that inherit it.
 - A missing or invalid file means the defaults.
+  A run that has to wait for a check slot says so when the file or `FACTORY_CHECK_SLOTS` was not valid.
 - A change applies to the next run that reaches the gate.
 
 ## What steers the agents

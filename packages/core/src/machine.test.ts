@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../test/helpers.js";
-import { CHECK_SLOTS_ENV, checkSlotCount, machineSettingsPath } from "./machine.js";
+import { CHECK_SLOTS_ENV, checkSlotCount, machineSettingsPath, machineSettingsProblem } from "./machine.js";
 
 function machine(content?: string): NodeJS.ProcessEnv {
   const dir = tempDir();
@@ -29,5 +29,19 @@ describe("checkSlotCount", () => {
   it("takes the environment over the file, when the value is valid", () => {
     expect(checkSlotCount({ ...machine(JSON.stringify({ check_slots: 2 })), [CHECK_SLOTS_ENV]: "3" })).toBe(3);
     expect(checkSlotCount({ ...machine(JSON.stringify({ check_slots: 2 })), [CHECK_SLOTS_ENV]: "many" })).toBe(2);
+  });
+});
+
+describe("machineSettingsProblem", () => {
+  it("is nothing for a valid or missing setting", () => {
+    expect(machineSettingsProblem(machine())).toBeUndefined();
+    expect(machineSettingsProblem(machine(JSON.stringify({ check_slots: 2 })))).toBeUndefined();
+    expect(machineSettingsProblem({ ...machine(), [CHECK_SLOTS_ENV]: "2" })).toBeUndefined();
+  });
+
+  it("says why an invalid file or override was not used", () => {
+    expect(machineSettingsProblem(machine("{ not json"))).toMatch(/machine\.json is not valid JSON, so check_slots is 1$/);
+    expect(machineSettingsProblem(machine(JSON.stringify({ check_slots: 0 })))).toMatch(/machine\.json is not valid \(check_slots: .+\), so check_slots is 1$/);
+    expect(machineSettingsProblem({ ...machine(), [CHECK_SLOTS_ENV]: "many" })).toBe('FACTORY_CHECK_SLOTS="many" is not a whole number from 1 to 16, so it was ignored');
   });
 });

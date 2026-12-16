@@ -27,6 +27,8 @@ export interface CheckSlotOptions {
   leaseMs?: number;
   /** How often a waiter looks for a free slot. */
   pollMs?: number;
+  /** How long every slot file may refuse to be created (EPERM, EACCES, EBUSY) before that is an error, not a wait. */
+  busyLimitMs?: number;
   /** Aborting ends the wait at once with GateCancelledError. */
   signal?: AbortSignal;
   /** Named in the slot file, for a person looking at it. */
@@ -50,6 +52,8 @@ export interface CheckSlot {
 // slot a minute later at most, and sooner when its process is seen to be gone.
 export const CHECK_SLOT_LEASE_MS = 60_000;
 const POLL_MS = 1_000;
+// Windows refuses a file for a moment while it is deleted or scanned; far longer is a permission problem.
+const BUSY_LIMIT_MS = 30_000;
 // Windows reports a file that is being deleted or scanned as EPERM/EACCES/EBUSY for a moment.
 const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
 
@@ -68,12 +72,23 @@ export async function takeCheckSlot(options: CheckSlotOptions = {}): Promise<Che
   const content = JSON.stringify({ token, pid: process.pid, runId: options.runId ?? null, since: new Date().toISOString() });
 
   let waited = false;
+  let busySince: number | undefined;
   for (;;) {
     if (options.signal?.aborted) throw new GateCancelledError("quality gate was cancelled");
+    const busy: string[] = [];
     for (let n = 0; n < count; n++) {
       const file = join(dir, `slot-${n}.lock`);
-      if (tryTake(file, content, leaseMs)) return held(file, token, leaseMs, waited);
+      const result = tryTake(file, content, leaseMs);
+      if (result === "taken") return held(file, token, leaseMs, waited);
+      if (result !== "held") busy.push(result);
     }
+    // Only when no slot is held by anyone: then nobody is running checks, and waiting would be forever.
+    if (busy.length === count) {
+      busySince ??= Date.now();
+      if (Date.now() - busySince > (options.busyLimitMs ?? BUSY_LIMIT_MS)) {
+        throw new Error(`can't create a check slot file in ${dir} (${[...new Set(busy)].join(", ")}): check that folder's permissions`);
+      }
+    } else busySince = undefined;
     if (waited) options.onPoll?.();
     else {
       waited = true;
@@ -83,23 +98,24 @@ export async function takeCheckSlot(options: CheckSlotOptions = {}): Promise<Che
   }
 }
 
-function tryTake(file: string, content: string, leaseMs: number): boolean {
+/** "taken", "held" by someone else, or the error code of a file that could not be created just now. */
+function tryTake(file: string, content: string, leaseMs: number): string {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       writeFileSync(file, content, { flag: "wx" });
-      return true;
+      return "taken";
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? "";
-      if (BUSY.has(code)) return false;
+      if (BUSY.has(code)) return code;
       if (code !== "EEXIST") throw err;
     }
     const current = readSlot(file);
     if (current === undefined) continue;
-    if (!isStale(current, leaseMs)) return false;
+    if (!isStale(current, leaseMs)) return "held";
     // Atomic: of several waiters that found it stale, only one moves it aside.
     takeOverStale(file, current.content, randomUUID());
   }
-  return false;
+  return "held";
 }
 
 function readSlot(file: string): { content: string; age: number } | undefined {

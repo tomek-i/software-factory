@@ -1,10 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildStep, setup, TRIAGE } from "../../test/driver-setup.js";
 import { approve, CODE_PASS, landOnMain, mergeConfig } from "../../test/merge-setup.js";
 import { takeCheckSlot } from "../gate/slots.js";
 import { waitingOn } from "../service/waiting.js";
 
 describe("PipelineDriver check slots", () => {
+  // One slot, whatever the machine running the tests overrides it to.
+  const before = process.env.FACTORY_CHECK_SLOTS;
+  beforeEach(() => {
+    process.env.FACTORY_CHECK_SLOTS = "1";
+  });
+  afterEach(() => {
+    if (before === undefined) delete process.env.FACTORY_CHECK_SLOTS;
+    else process.env.FACTORY_CHECK_SLOTS = before;
+  });
+
   it("makes the gate and the merge stage's gate after a re-sync wait for a check slot", async () => {
     const { driver, store, project, root, seen } = setup([{ output: TRIAGE() }, buildStep("fixed"), CODE_PASS], { config: mergeConfig("merge: human") });
     const run = driver.startRun(12);

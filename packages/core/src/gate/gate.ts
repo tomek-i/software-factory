@@ -8,6 +8,7 @@ import { killTree } from "../util/process.js";
 import { withoutVars } from "../agents/runner.js";
 import { NOTIFY_ENV_VARS } from "../notify/notify.js";
 import { scanDiffForSecrets, type SecretHit } from "./secrets.js";
+import { machineSettingsProblem } from "../machine.js";
 import { GateCancelledError, takeCheckSlot, waitMarker, type CheckSlotOptions } from "./slots.js";
 
 export { GateCancelledError } from "./slots.js";
@@ -145,6 +146,9 @@ async function takeTurn<T>(options: QualityGateOptions, fn: () => Promise<T>): P
       onWait: () => {
         marker?.start();
         options.events?.emit({ type: "gate:wait", runId: options.runId });
+        // Someone who raised the limit and still sees runs wait needs to know the setting was not used.
+        const problem = machineSettingsProblem();
+        if (problem) options.events?.emit({ type: "info", runId: options.runId, message: problem });
       },
       onPoll: () => marker?.touch(),
     });
