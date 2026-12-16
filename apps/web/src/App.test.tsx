@@ -943,6 +943,22 @@ describe("run details", () => {
     await user.click(screen.getByRole("link", { name: /Synced/ }));
     expect(await screen.findByText("b1 r3, 2 re-syncs")).toBeTruthy();
   });
+
+  it("says a run at the gate waits for a check slot, in the list and its details", async () => {
+    server.runs = [
+      runRow({ id: "run-1", title: "Waiting", state: "gate", waitingGate: null, checkSlot: { since: new Date(Date.now() - 3 * 60_000).toISOString() } }),
+      runRow({ id: "run-2", title: "Checking", state: "gate", waitingGate: null }),
+    ];
+    renderAt("/runs");
+    const user = userEvent.setup();
+
+    const waiting = (await screen.findByText("Waiting")).closest("tr")!;
+    // How long it has waited is in the text, not only in a tooltip.
+    expect(within(waiting).getByText("waiting for a check slot (3 min ago)")).toBeTruthy();
+    expect(within(screen.getByText("Checking").closest("tr")!).queryByText(/waiting for a check slot/)).toBeNull();
+    await user.click(screen.getByRole("link", { name: /Waiting/ }));
+    expect(await screen.findByText("waiting for a check slot (3 min ago)")).toBeTruthy();
+  });
 });
 
 describe("backlog", () => {

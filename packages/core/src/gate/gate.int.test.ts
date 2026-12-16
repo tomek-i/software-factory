@@ -1,10 +1,13 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseVerdict } from "@factory/shared";
-import { git, repoWithRemote } from "../../test/helpers.js";
+import { git, repoWithRemote, tempDir } from "../../test/helpers.js";
+import type { FactoryEvent } from "../events.js";
+import { FactoryEvents } from "../events.js";
 import { createWorktree } from "../git/worktrees.js";
 import { GateCancelledError, runQualityGate, type Check } from "./gate.js";
+import { CHECK_SLOT_WAIT_FILE, checkSlotWaitOf, takeCheckSlot } from "./slots.js";
 import { scanDiffForSecrets } from "./secrets.js";
 
 // Built by concatenation so this file itself contains no secret-shaped strings.
@@ -190,6 +193,57 @@ describe("runQualityGate safety", () => {
       }),
     ).rejects.toThrow(GateCancelledError);
     expect(Date.now() - started).toBeLessThan(15_000);
+  });
+});
+
+describe("runQualityGate check slots", () => {
+  function slotted() {
+    const { root, wt, commit } = setup();
+    commit("feature.txt", "x\n");
+    const slots = { dir: tempDir(), count: 1, pollMs: 20 };
+    const runDir = join(root, ".factory", "runs", "run-1-a");
+    const events = new FactoryEvents();
+    const seen: FactoryEvent["type"][] = [];
+    events.on((e) => seen.push(e.type));
+    const gate = (checks: Check[], signal?: AbortSignal) =>
+      runQualityGate({ runId: "run-1-a", worktreePath: wt.path, defaultBranch: "main", checks, roundDir: join(runDir, "round-1"), gitleaks: false, slots, runDir, events, signal });
+    return { slots, runDir, gate, seen };
+  }
+
+  it("gives the slot back when a check fails, times out or the gate throws", async () => {
+    const { slots, gate } = slotted();
+    expect((await gate([check("fails", node("process.exit(1)"))])).passed).toBe(false);
+    expect(readdirSync(slots.dir)).toEqual([]);
+    expect((await gate([check("hangs", node("setTimeout(() => {}, 60000)"), 1)])).passed).toBe(false);
+    expect(readdirSync(slots.dir)).toEqual([]);
+    const committing = check("commits", "git -c user.email=f@example.invalid -c user.name=f commit --allow-empty -qm meanwhile");
+    await expect(gate([committing])).rejects.toThrow(/HEAD moved/);
+    expect(readdirSync(slots.dir)).toEqual([]);
+  });
+
+  it("waits for a taken slot, saying so in the run folder and in events", async () => {
+    const { slots, runDir, gate, seen } = slotted();
+    const other = await takeCheckSlot(slots);
+    const gating = gate([check("ok", node("process.exit(0)"))]);
+    await expect.poll(() => checkSlotWaitOf(runDir)).toBeDefined();
+    expect(seen).toContain("gate:wait");
+    other.release();
+    expect((await gating).passed).toBe(true);
+    expect(existsSync(join(runDir, CHECK_SLOT_WAIT_FILE))).toBe(false);
+    expect(seen).toEqual(["gate:wait", "gate:slot", "gate:check"]);
+  });
+
+  it("stops waiting when cancelled, leaving no slot or marker behind", async () => {
+    const { slots, runDir, gate } = slotted();
+    const other = await takeCheckSlot(slots);
+    const controller = new AbortController();
+    const gating = gate([check("ok", node("process.exit(0)"))], controller.signal);
+    await expect.poll(() => checkSlotWaitOf(runDir)).toBeDefined();
+    controller.abort();
+    await expect(gating).rejects.toThrow(GateCancelledError);
+    expect(readdirSync(slots.dir)).toEqual([other.file.split(/[\\/]/).at(-1)]);
+    expect(existsSync(join(runDir, CHECK_SLOT_WAIT_FILE))).toBe(false);
+    other.release();
   });
 });
 
