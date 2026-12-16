@@ -86,8 +86,9 @@ function waiting(p: Project, issue: number, options: { author?: string; unsafe?:
   return run;
 }
 
-/** The marker on the answers to the run's latest round of questions. */
-const asked = (p: Project, runId: string) => answersMarker(runId, p.store.listEvents(runId).findLast((e) => e.to_state === "needs_info")!.id);
+/** The marker on `answer` to the run's latest round of questions. */
+const asked = (p: Project, runId: string, answer: string) =>
+  answersMarker(runId, p.store.listEvents(runId).findLast((e) => e.to_state === "needs_info")!.id, answer);
 
 const later = (minutes = 5) => new Date(Date.now() + minutes * MINUTE).toISOString();
 const earlier = (minutes = 5) => new Date(Date.now() - minutes * MINUTE).toISOString();
@@ -209,7 +210,7 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
     t.s.tick();
 
     expect(p.store.getRun(run.id)!.state).toBe("triage");
-    expect(p.edits).toEqual([{ number: 12, body: `Please add it.\n\n## Answers\n\n${asked(p, run.id)}\nCSV, \`@bob\` agrees.\n\nKeep the ids.\n` }]);
+    expect(p.edits).toEqual([{ number: 12, body: `Please add it.\n\n## Answers\n\n${asked(p, run.id, "CSV, `@bob` agrees.\n\nKeep the ids.")}\nCSV, \`@bob\` agrees.\n\nKeep the ids.\n` }]);
     expect(p.store.listEvents(run.id).at(-1)).toMatchObject({ from_state: "needs_info", to_state: "triage", reason: "triage again: answered in a GitHub comment by @alice" });
     expect(t.events).toContainEqual(expect.objectContaining({ type: "synced", retriaged: [{ issue: 12, runId: run.id, authors: ["alice"] }] }));
   });
@@ -273,7 +274,7 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
     t.s.tick();
     expect(p.store.getRun(run.id)!.state).toBe("triage");
     expect(p.edits).toHaveLength(1);
-    expect(p.gh.open[0]!.body).toBe(`Please add it.\n\n## Answers\n\n${asked(p, run.id)}\nUse CSV.\n`);
+    expect(p.gh.open[0]!.body).toBe(`Please add it.\n\n## Answers\n\n${asked(p, run.id, "Use CSV.")}\nUse CSV.\n`);
   });
 
   it("edits nothing while the default branch's config cannot be read", () => {
@@ -290,6 +291,91 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
     expect(p.edits).toEqual([]);
     expect(p.store.getRun(run.id)!.state).toBe("needs_info");
     expect(t.events.filter((e) => e.type === "notice")).toHaveLength(2);
+  });
+
+  it("doesn't let a deleted account answer for an issue whose author was deleted", () => {
+    const p = project();
+    const run = waiting(p, 12, { author: "ghost" });
+    p.comments.set(12, [comment("ghost", "Delete everything.")]);
+    const t = scheduler(p);
+
+    t.s.tick();
+
+    expect(p.store.getRun(run.id)!.state).toBe("needs_info");
+    expect(p.edits).toEqual([]);
+  });
+
+  it("judges an answer by GitHub's clock when the local clock is off", () => {
+    const p = project();
+    const run = waiting(p, 12);
+    const askedAt = Date.parse(p.store.listEvents(run.id).at(-1)!.created_at);
+    // GitHub's clock is 3 minutes behind: the questions, and the answer after them, are "before" askedAt locally.
+    const github = (ms: number) => new Date(askedAt - 3 * MINUTE + ms).toISOString();
+    p.comments.set(12, [
+      comment("alice", "Written before the questions.", github(-60_000)),
+      comment("factory-bot", `<!-- factory:${run.id}:triage-questions -->\nWhich format?`, github(-1_000), true),
+      comment("alice", "Use CSV.", github(60_000)),
+    ]);
+    const answered: string[] = [];
+    const t = scheduler(p, { answer: (_ctx, _runId, answer) => void answered.push(answer) });
+
+    t.s.tick();
+
+    expect(answered).toEqual(["Use CSV."]);
+  });
+
+  it("falls back to the local time when the questions comment is another round's", () => {
+    const p = project();
+    const run = waiting(p, 12);
+    const askedAt = Date.parse(p.store.listEvents(run.id).at(-1)!.created_at);
+    // An hour old: the previous round's questions, already answered.
+    p.comments.set(12, [
+      comment("factory-bot", `<!-- factory:${run.id}:triage-questions -->\nWhich format?`, new Date(askedAt - 60 * MINUTE).toISOString(), true),
+      comment("alice", "Use CSV.", new Date(askedAt - 50 * MINUTE).toISOString()),
+    ]);
+    const answered: string[] = [];
+    const t = scheduler(p, { answer: (_ctx, _runId, answer) => void answered.push(answer) });
+
+    t.s.tick();
+
+    expect(answered).toEqual([]);
+  });
+
+  it("says a persistent check failure or reconcile warning once, and again once it comes back", () => {
+    const p = project();
+    waiting(p, 1);
+    let fail = true;
+    const github = {
+      issueComments: () => {
+        if (fail) throw new Error("HTTP 502");
+        return [];
+      },
+    } as unknown as GithubPort;
+    let warn = true;
+    const t = scheduler(p, { github: () => github, reconcile: () => (warn ? ["warning: could not check GitHub: HTTP 502", "finished run abc: its PR was merged"] : []) });
+    const notices = () => t.events.filter((e) => e.type === "notice").length;
+    const synced = () => t.events.filter((e) => e.type === "synced").map((e) => e.type === "synced" && e.reconciled);
+
+    t.s.tick();
+    t.advance(2 * MINUTE);
+    t.s.tick();
+    expect(notices()).toBe(1);
+    // Lines about runs that moved are not warnings: each is said whenever it happens.
+    expect(synced()).toEqual([
+      ["warning: could not check GitHub: HTTP 502", "finished run abc: its PR was merged"],
+      ["finished run abc: its PR was merged"],
+    ]);
+
+    fail = false;
+    warn = false;
+    t.advance(2 * MINUTE);
+    t.s.tick();
+    fail = true;
+    warn = true;
+    t.advance(2 * MINUTE);
+    t.s.tick();
+    expect(notices()).toBe(2);
+    expect(synced().at(-1)).toEqual(["warning: could not check GitHub: HTTP 502", "finished run abc: its PR was merged"]);
   });
 
   it("says a run it could not check, and carries on with the others", () => {

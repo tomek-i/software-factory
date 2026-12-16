@@ -359,7 +359,8 @@ describe("answerRun", () => {
     const ask = () => {
       s.store.appendEvent(s.run.id, "triage", "needs_info", "questions");
       s.store.writeState(s.run.id, "needs_info");
-      return answersMarker(s.run.id, s.store.listEvents(s.run.id).at(-1)!.id);
+      const round = s.store.listEvents(s.run.id).at(-1)!.id;
+      return (answer: string) => answersMarker(s.run.id, round, answer);
     };
     const first = ask();
     answerRun(s.ctx, s.run.id, { answer: "Yes, use CSV." }, { run: s.gh, github: s.github });
@@ -369,7 +370,7 @@ describe("answerRun", () => {
     const third = ask();
     answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
     expect(s.issueBody.text).toBe(
-      `Please add feature.txt.\n\n## Answers\n\n${first}\nYes, use CSV.\n\n## Answers\n\n${second}\nYes\n\n## Answers\n\n${third}\nYes\n`,
+      `Please add feature.txt.\n\n## Answers\n\n${first("Yes, use CSV.")}\nYes, use CSV.\n\n## Answers\n\n${second("Yes")}\nYes\n\n## Answers\n\n${third("Yes")}\nYes\n`,
     );
     expect(s.issueBody.edits).toBe(3);
 
@@ -378,6 +379,12 @@ describe("answerRun", () => {
     answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
     expect(s.issueBody.edits).toBe(3);
     expect(s.store.getRun(s.run.id)!.state).toBe("triage");
+
+    // A different answer to that same round is still added, not dropped.
+    s.store.writeState(s.run.id, "needs_info");
+    answerRun(s.ctx, s.run.id, { answer: "No, JSON." }, { run: s.gh, github: s.github });
+    expect(s.issueBody.edits).toBe(4);
+    expect(s.issueBody.text.endsWith(`## Answers\n\n${third("No, JSON.")}\nNo, JSON.\n`)).toBe(true);
   });
 
   it("quiets mentions and drops the factory's spec markers from the answer", () => {

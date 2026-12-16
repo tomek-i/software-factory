@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isTerminal, isTrustedIssue, STAGES, type FactoryConfig, type Gate, type RunState } from "@factory/shared";
@@ -310,11 +311,11 @@ export function answerRun(
     waiting(current);
     leased(current);
     const issue = store.getIssue(project.id, target.issue_number)!;
-    // The answers to this round of questions, marked with the event that asked them: an earlier
-    // try may have edited the body without moving the run, or another worker answered the same
-    // comments. Only this round's marker counts, so an answer like an earlier round's is still added.
+    // Marked with the round of questions and the answer itself: an earlier try may have added this
+    // very answer without moving the run, or another worker answered the same comments. Another
+    // round's answer, or a different answer to this round, has another marker and is still added.
     const round = store.listEvents(target.id).findLast((e) => e.to_state === "needs_info")?.id;
-    const marker = round === undefined ? undefined : answersMarker(target.id, round);
+    const marker = round === undefined ? undefined : answersMarker(target.id, round, answer);
     if (!marker || !issue.body.includes(marker)) {
       const body = `${issue.body.trimEnd()}\n\n## Answers\n\n${marker ? `${marker}\n` : ""}${answer}\n`;
       (deps.github ?? ghPort(project, deps.run)).editIssueBody(target.issue_number, body);
@@ -330,10 +331,12 @@ export function answerRun(
 
 /**
  * Hidden marker on the answers added for one round of a run's questions, `round` being the id of the
- * event that moved the run into `needs_info`. GitHub doesn't show it.
+ * event that moved the run into `needs_info`, and to the answer, by a short hash of its text. GitHub
+ * doesn't show it.
  */
-export function answersMarker(runId: string, round: number): string {
-  return `<!-- factory:answers:${runId}:${round} -->`;
+export function answersMarker(runId: string, round: number, answer: string): string {
+  const hash = createHash("sha256").update(answer).digest("hex").slice(0, 12);
+  return `<!-- factory:answers:${runId}:${round}:${hash} -->`;
 }
 
 /** What happened to the screenshots release of a run that ended. */

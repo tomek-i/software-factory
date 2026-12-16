@@ -514,7 +514,7 @@ describe("runs", () => {
 
         expect(answered.json()).toMatchObject({ run: { state: "triage" }, continuation: "ready" });
         const round = s.store.listEvents(run.id).findLast((e) => e.to_state === "needs_info")!.id;
-        expect(s.issueBody.text).toBe(`Please add feature.txt.\n\n## Answers\n\n${answersMarker(run.id, round)}\nCSV, please.\n`);
+        expect(s.issueBody.text).toBe(`Please add feature.txt.\n\n## Answers\n\n${answersMarker(run.id, round, "CSV, please.")}\nCSV, please.\n`);
         expect((await call(app, "POST", `${base}/answer`, shown)).statusCode).toBe(409);
       },
       GIT_TEST_TIMEOUT,

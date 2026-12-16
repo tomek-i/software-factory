@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { isTerminal, isTrustedAuthor, STAGES, type FactoryConfig, type RunState } from "@factory/shared";
 import { FactoryEvents, type FactoryEvent } from "../events.js";
 import { fetchIssue, syncIssues, type SyncResult } from "../github/issues.js";
-import { ghPort, type GithubPort } from "../github/port.js";
+import { FACTORY_MARKER_PREFIX, ghPort, type GithubPort, type IssueComment } from "../github/port.js";
 import type { DriveOutcome } from "../pipeline/driver.js";
 import { listRegistered, type RegistryEntry } from "../registry.js";
 import { pausedNotification } from "../notify/message.js";
@@ -148,6 +148,8 @@ interface Opened {
   pollAt?: number;
   /** Why its last sync failed, so the same failure is said once, not every interval. */
   syncError?: string;
+  /** The warnings of its last reconcile, so one that persists is said once. */
+  syncWarnings?: Set<string>;
 }
 
 interface Auditing {
@@ -186,6 +188,8 @@ export class Scheduler {
   private readonly auditRequested = new Map<string, string>();
   /** Why a project's last audit could not start, by path, until the next one does. */
   private readonly auditFailed = new Map<string, { project: string; error: string }>();
+  /** Why checking a waiting run's issue for answers last failed, by project and issue, so it is said once. */
+  private readonly answerErrors = new Map<string, string>();
   private pausedUntil?: number;
   private stopping?: "drain" | "now";
   private wake?: () => void;
@@ -353,7 +357,12 @@ export class Scheduler {
     const reconcile =
       this.options.reconcile ??
       ((c: ProjectContext) => reportLines(reconcileAndSweep(c.store, c.project, c.config, { run: this.options.run, github: this.options.github?.(c.project) })));
-    const reconciled = reconcile(ctx);
+    const lines = reconcile(ctx);
+    // A warning that persists (GitHub unreachable for reconcile, a worktree that can't be removed) is
+    // said once, not every interval; it is said again once it has cleared and comes back.
+    const warnings = new Set(lines.filter((l) => l.startsWith("warning:")));
+    const reconciled = lines.filter((l) => !warnings.has(l) || !project.syncWarnings?.has(l));
+    project.syncWarnings = warnings;
     const retriaged = this.answeredRuns(project, config);
     this.emit({ type: "synced", project: row.name, open: synced.open, added, closed: synced.closed, reconciled, retriaged });
   }
@@ -382,20 +391,23 @@ export class Scheduler {
       if (run.issue_number === null || run.unsafe) continue;
       const issue = store.getIssue(row.id, run.issue_number);
       if (issue?.state !== "open" || !issue.queued_at) continue;
-      // The store's clock and GitHub's are compared as dates: both are ISO, but not always alike.
       const askedAt = Date.parse(store.listEvents(run.id).findLast((e) => e.to_state === "needs_info")?.created_at ?? "");
       if (Number.isNaN(askedAt)) continue;
+      const key = keyOf(project, run.issue_number);
       try {
         github ??= this.options.github?.(row) ?? ghPort(row, this.options.run);
-        const answers = github
-          .issueComments(run.issue_number)
-          .filter(
-            (c) =>
-              !c.factory &&
-              Date.parse(c.createdAt) > askedAt &&
-              c.body.trim() !== "" &&
-              (c.author.toLowerCase() === issue.author.toLowerCase() || isTrustedAuthor(config, c.author)),
-          );
+        const comments = github.issueComments(run.issue_number);
+        const since = questionsPostedAt(comments, run.id, askedAt);
+        const answers = comments.filter(
+          (c) =>
+            !c.factory &&
+            Date.parse(c.createdAt) > since &&
+            c.body.trim() !== "" &&
+            // A deleted account is "ghost" whoever it was: it can't be told apart from the issue's author.
+            c.author !== DELETED_ACCOUNT &&
+            ((issue.author !== DELETED_ACCOUNT && c.author.toLowerCase() === issue.author.toLowerCase()) || isTrustedAuthor(config, c.author)),
+        );
+        this.answerErrors.delete(key);
         if (answers.length === 0) continue;
         const authors = [...new Set(answers.map((c) => c.author))];
         const source = `in a GitHub comment by ${authors.map((a) => `@${a}`).join(", ")}`;
@@ -406,7 +418,10 @@ export class Scheduler {
         answer(ctx, run.id, answers.map((c) => c.body.trim()).join("\n\n"), source);
         retriaged.push({ issue: run.issue_number, runId: run.id, authors });
       } catch (err) {
-        this.emit({ type: "notice", project: row.name, issue: run.issue_number, message: `could not check the issue for answers: ${(err as Error).message?.split("\n")[0] ?? String(err)}` });
+        const message = `could not check the issue for answers: ${(err as Error).message?.split("\n")[0] ?? String(err)}`;
+        // Said once, however many intervals it keeps failing the same way.
+        if (this.answerErrors.get(key) !== message) this.emit({ type: "notice", project: row.name, issue: run.issue_number, message });
+        this.answerErrors.set(key, message);
       }
     }
     return retriaged;
@@ -770,6 +785,32 @@ export class Scheduler {
   private emit(event: SchedulerEvent): void {
     this.options.onEvent?.(event);
   }
+}
+
+/** How GitHub names the author of anything a deleted account wrote. */
+const DELETED_ACCOUNT = "ghost";
+// The questions are posted seconds before the run moves into needs_info; much further apart, the
+// comment found is another round's.
+const QUESTIONS_SKEW_MS = 10 * 60_000;
+
+/**
+ * Since when a comment answers the run's latest questions, on GitHub's clock: when its questions
+ * comment (`<!-- factory:<runId>:...-questions -->`) was posted, so the local clock's skew doesn't
+ * matter. When that comment is missing (posting it failed) or is not near `askedAt` (another round's),
+ * `askedAt`, the local time the run moved into needs_info.
+ */
+function questionsPostedAt(comments: IssueComment[], runId: string, askedAt: number): number {
+  const prefix = `${FACTORY_MARKER_PREFIX}${runId}:`;
+  // The latest: an earlier one near askedAt is the previous round's, answered already. Someone pasting
+  // the marker can at worst move this later by the window, delaying an answer; never let one in.
+  const questions = comments
+    .filter((c) => {
+      const body = c.body.trimStart();
+      return c.factory && body.startsWith(prefix) && /^[\w-]+-questions -->/.test(body.slice(prefix.length));
+    })
+    .at(-1);
+  const posted = questions ? Date.parse(questions.createdAt) : NaN;
+  return !Number.isNaN(posted) && Math.abs(posted - askedAt) <= QUESTIONS_SKEW_MS ? posted : askedAt;
 }
 
 function keyOf(project: Opened, issue: number | "audit"): string {
