@@ -184,4 +184,9 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE agent_runs ADD COLUMN context_peak_tokens INTEGER;
   ALTER TABLE agent_runs ADD COLUMN context_final_tokens INTEGER;
   `,
+  // Each label's GitHub color (JSON: label name -> 6-digit hex), for the Backlog screen's badges.
+  // Empty for issues synced before, until the next sync.
+  `
+  ALTER TABLE issues ADD COLUMN label_colors TEXT NOT NULL DEFAULT '{}';
+  `,
 ];

@@ -325,7 +325,7 @@ describe("answerRun", () => {
     const gh: CommandRunner = (cmd, args, options) => {
       if (cmd !== "gh" || args[0] !== "issue" || args[1] !== "view") return runCommand(cmd, args, options);
       views.push(Number(args[2]));
-      const issue = { number: 12, title: "Add the feature", body: s.issueBody.text, state: "OPEN", author: { login: "alice" }, labels: [], url: "u", updatedAt: "2026-01-01T00:00:00Z" };
+      const issue = { number: 12, title: "Add the feature", body: s.issueBody.text, state: "OPEN", author: { login: "alice" }, labels: [{ name: "bug", color: "d73a4a" }], url: "u", updatedAt: "2026-01-01T00:00:00Z" };
       return { code: 0, stdout: JSON.stringify(issue), stderr: "" };
     };
     return { ...s, run, gh, views };
@@ -339,7 +339,7 @@ describe("answerRun", () => {
     const answered = answerRun(s.ctx, s.run.id, { answer: "  Use CSV.\n  Keep the ids.  " }, { run: s.gh, github: s.github });
 
     expect(s.issueBody.text).toBe("Please add feature.txt.\n\nEdited: in the root folder.\n\n## Answers\n\nUse CSV.\n  Keep the ids.\n");
-    expect(s.store.getIssue(s.project.id, 12)!.body).toBe(s.issueBody.text);
+    expect(s.store.getIssue(s.project.id, 12)).toMatchObject({ body: s.issueBody.text, labels: ["bug"], label_colors: { bug: "d73a4a" } });
     // Read once: nothing that can fail comes after the edit, so a retry never adds the answer twice.
     expect(s.views).toEqual([12]);
     expect(answered.run).toMatchObject({ state: "triage" });

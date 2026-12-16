@@ -18,7 +18,7 @@ function setup(files: Record<string, string> = {}) {
   const root = tempDir();
   const store = new Store(":memory:");
   const project = store.upsertProject({ name: "demo", repo_path: root, github_repo: "o/r" });
-  store.upsertIssue(project.id, { number: 16, title: "Show a run", body: "", state: "open", author: "alice", labels: [], url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+  store.upsertIssue(project.id, { number: 16, title: "Show a run", body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
   const run = store.createRun({ project_id: project.id, title: "Run title", issue_number: 16 });
   const runDir = runDirOf(root, run.id);
   for (const [path, content] of Object.entries(files)) {

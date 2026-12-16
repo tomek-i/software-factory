@@ -358,7 +358,8 @@ export function createServer(options: ServerOptions): FastifyInstance {
         title: issue.title,
         author: issue.author,
         url: issue.url,
-        labels: issue.labels,
+        // Own properties only: a label named "constructor" has no color of its own.
+        labels: issue.labels.map((name) => ({ name, color: Object.hasOwn(issue.label_colors, name) ? issue.label_colors[name]! : null })),
         queued: issue.queued_at !== null,
         position: position === -1 ? null : position + 1,
         trusted: isTrustedIssue(config, issue),

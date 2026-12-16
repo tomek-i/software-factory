@@ -26,6 +26,9 @@ const jsonText = z.string().refine((text) => {
   }
 }, "not JSON");
 
+/** A GitHub label's color, as `gh` gives it: exactly 6 hex digits, without `#`. */
+export const LABEL_COLOR = /^[0-9a-fA-F]{6}$/;
+
 export const snapshotHeaderSchema = z.object({
   format_version: int.positive(),
   /** How many store migrations the exporting factory had applied. */
@@ -37,7 +40,7 @@ export const snapshotHeaderSchema = z.object({
 
 /**
  * Only `number`, `state`, the queue fields and `created_by_factory` (as a claim) are imported. The
- * GitHub fields (title, body, author, labels, url, times) are exported for reading but never
+ * GitHub fields (title, body, author, labels, label colors, url, times) are exported for reading but never
  * written: GitHub fills them in, so a file cannot plant a link or an author.
  */
 export const snapshotIssueSchema = z.object({
@@ -47,6 +50,8 @@ export const snapshotIssueSchema = z.object({
   state: z.enum(["open", "closed"]),
   author: z.string(),
   labels: z.array(z.string()),
+  /** Added after the first snapshots: files from older factories have none. */
+  label_colors: z.record(z.string(), z.string().regex(LABEL_COLOR, "not a 6-digit hex color")).default({}),
   url: z.string(),
   gh_updated_at: timestamp,
   synced_at: timestamp,
