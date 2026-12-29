@@ -46,6 +46,7 @@ export async function triage(ctx: StageContext, run: Run): Promise<StepResult> {
         runDir: dir,
         workDir: root,
         outputFile,
+        runSoFar: ctx.runSoFar(run, "triage"),
         issue: ctx.issueText(issue),
         trusted,
         lessons: ctx.lessons(),

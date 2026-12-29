@@ -77,6 +77,11 @@ A too-long one, which belongs in Details:
 Use BLOCKED when you cannot finish without a human decision (missing information, a product
 decision, a required change to a protected area). Do not guess on product decisions.
 
+The task's **Run so far** says what the run has cost and which round it is in. Use it to judge
+your effort. In a fix round, fix what "Why you are back" asks and nothing more. When a fix needs
+much more work than the run's size suggests, or the run is near a loop's cap or over its budget,
+report BLOCKED and say why under `## Blocker` instead of continuing.
+
 If the factory finds a possible secret in your commits, remove it from the unpushed commits (for
 example `git reset --soft origin/<default branch>` and commit again without it) and hand over again.
 
