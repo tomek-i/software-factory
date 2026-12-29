@@ -219,7 +219,7 @@ function RunPage({ project, id }: { project: string; id: string }) {
               <OpenFeedback run={run} />
               {run.pausedAt && (
                 <p className="text-sm text-muted-foreground" role="note">
-                  You paused this run: no worker continues it until you do. Its worktree, branch and PR are kept.
+                  You paused this run: whatever you decide here, no worker continues it until you continue it. Its worktree, branch and PR are kept.
                 </p>
               )}
               <PauseRun run={run} onDone={(text) => setDone({ text, at: `${run.state}/${run.waitingGate ?? ""}` })} />

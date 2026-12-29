@@ -297,7 +297,9 @@ describe("inbox", () => {
     expect(screen.getByRole("button", { name: "Continue run run-1" })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: /Approve/ }));
-    expect(within(screen.getByRole("form", { name: "Approve" })).getByRole("note").textContent).toMatch(/the run stays paused/);
+    // The card says it once, with the form open too.
+    expect(within(screen.getByRole("form", { name: "Approve" })).queryByRole("note")).toBeNull();
+    expect(screen.getAllByText(/takes it up only once you continue it/)).toHaveLength(1);
     // The server moves it on: its card goes, and the Inbox still says what became of it.
     server.runs = [runRow({ id: "run-2", issue: 13, state: "needs_info", waitingGate: null, pausedAt })];
     await user.click(screen.getByRole("button", { name: "Approve" }));
@@ -935,6 +937,31 @@ describe("run details", () => {
         { path: "/api/projects/p1/runs/run-1/unpause", body: {} },
         { path: "/api/projects/p1/runs/run-2/pause", body: {} },
       ]),
+    );
+    // The row says what became of each, as the run details would.
+    await waitFor(() => expect(screen.getAllByRole("status").map((s) => s.textContent)).toEqual(["Continued. The worker takes it up again from gate shortly.", "Paused. The worker leaves it until you continue it."]));
+  });
+
+  it("says in the Runs list when a continued run is not taken up by the worker, and keeps focus on the button while it asks", async () => {
+    server.runs = [runRow({ state: "build", waitingGate: null, pausedAt: new Date().toISOString() })];
+    server.answers.set("/unpause", { wasPaused: true, continuation: "not_queued" });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/unpause")) await held;
+      return server.fetch(input, init);
+    });
+    renderAt("/runs");
+    const user = userEvent.setup();
+
+    const button = await screen.findByRole("button", { name: "Continue run run-1" });
+    await user.click(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    release();
+
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Continued. Issue #12 is no longer queued, so the worker leaves it until it is queued again."),
     );
   });
 

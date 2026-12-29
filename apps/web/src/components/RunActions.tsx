@@ -29,9 +29,6 @@ const DONE: Record<Exclude<Mode, "checks">, (to: RunState | "") => string> = {
 /** Said after a decision on a paused run: the decision is recorded, but nothing drives the run yet. */
 export const STAYS_PAUSED = "It stays paused: the worker takes it up once you continue it.";
 
-/** The decisions a paused run keeps its pause through: the run goes on to a working stage, where the pause holds it. */
-const KEEPS_PAUSE: Mode[] = ["approve", "resume"];
-
 /**
  * The decisions on a run waiting for a human: approve or reject at a gate, send it back to a stage
  * (with the failure it waits on, if any), dismiss a false-positive code scanning alert, cancel.
@@ -156,11 +153,6 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   return (
     <form className="space-y-2" onSubmit={submit} aria-label={submitLabel}>
       {mode === "cancel" && closedNote}
-      {run.pausedAt && KEEPS_PAUSE.includes(mode) && (
-        <p className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground" role="note">
-          You paused this run. Your decision is recorded, but the run stays paused: the worker takes it up only once you continue it.
-        </p>
-      )}
       {mode === "resume" && (
         <div className="space-y-1">
           <label className="flex flex-wrap items-center gap-2 text-sm">

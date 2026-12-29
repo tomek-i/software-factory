@@ -64,6 +64,8 @@ export async function capture(ctx: StageContext, run: Run): Promise<StepResult> 
     if (ctx.paused(run.id)) return ctx.stopPaused(run);
     await uploadMedia(ctx, run, outcome);
     if (ctx.load(run.id).state !== run.state) return undefined; // cancelled while the media uploaded
+    // Paused while the media uploaded: the PR's description waits for the capture that runs after the unpause.
+    if (ctx.paused(run.id)) return ctx.stopPaused(run);
   }
 
   writeFileSync(join(roundDir, "capture-report.md"), renderCaptureReport(outcome));

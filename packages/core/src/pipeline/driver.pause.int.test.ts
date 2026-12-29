@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { captureConfig, fakeCapture, PLAN, steps } from "../../test/capture-setup.js";
 import { buildStep, setup, TRIAGE } from "../../test/driver-setup.js";
 import { reviewsPass } from "../../test/helpers.js";
 import { loadConfig } from "../config/load.js";
@@ -138,6 +139,39 @@ describe("PipelineDriver: pausing a run", () => {
   });
 });
 
+describe("PipelineDriver: pausing during capture", () => {
+  it("writes no capture report and leaves the PR description alone when paused while the media uploads, and captures again once unpaused", async () => {
+    const capture = fakeCapture();
+    const s = setup(steps([{ role: "capture", output: PLAN }, { role: "capture", output: PLAN }]), { config: captureConfig(), capture: capture.port });
+    const { driver, store, root, edits } = s;
+    const ctx = contextOf(s);
+    const run = driver.startRun(12);
+    const publish = capture.port.publish;
+    let paused = false;
+    let editsAtPause = 0;
+    // The pause lands while the upload runs, after the app was captured.
+    capture.port.publish = async (...args) => {
+      if (!paused) {
+        paused = true;
+        editsAtPause = edits.length;
+        pauseRun(ctx, run.id);
+      }
+      return publish(...args);
+    };
+
+    const outcome = await driver.drive(run.id);
+
+    expect(outcome).toMatchObject({ kind: "stopped", state: "capture", paused: true });
+    expect(existsSync(join(root, ".factory", "runs", run.id, `round-${store.getRun(run.id)!.round}`, "capture-report.md"))).toBe(false);
+    expect(edits).toHaveLength(editsAtPause);
+
+    unpauseRun(ctx, run.id);
+    expect(await driver.drive(run.id)).toMatchObject({ kind: "parked", reason: "waiting at merge gate: gate is set to human" });
+    expect(capture.uploads).toHaveLength(2);
+    expect(store.listEvents(run.id).filter((e) => e.to_state === "pr")).toHaveLength(1);
+  });
+});
+
 describe("pauseRun and unpauseRun", () => {
   it("only marks a run waiting for a human, keeps it paused when approved, and allows pausing twice", () => {
     const s = setup([]);
@@ -158,6 +192,11 @@ describe("pauseRun and unpauseRun", () => {
 
     expect(unpauseRun(ctx, run.id)).toMatchObject({ wasPaused: true, next: "ready", run: { paused_at: null } });
     expect(unpauseRun(ctx, run.id).wasPaused).toBe(false);
+
+    // A mark left on a run that has ended since was no pause.
+    s.store.setPaused(run.id, true);
+    s.store.writeState(run.id, "cancelled");
+    expect(unpauseRun(ctx, run.id)).toMatchObject({ wasPaused: false, next: "ended", run: { paused_at: null } });
   });
 
   it("refuses to pause a run that has ended", () => {
@@ -185,7 +224,13 @@ describe("pauseRun and unpauseRun", () => {
     expect(notices).toEqual([]);
     expect(s.fake.calls()).toHaveLength(0);
 
-    const byHand = await driveIssue(ctx, 12, {}, deps);
+    // Without a person's word (a scheduler's new start, say), a paused run is left alone.
+    const unasked = await driveIssue(ctx, 12, {}, deps);
+    expect(unasked.outcome).toMatchObject({ kind: "stopped", state: "intake", paused: true });
+    expect(unasked.run.paused_at).not.toBeNull();
+    expect(notices).toEqual([]);
+
+    const byHand = await driveIssue(ctx, 12, { unpause: true }, deps);
 
     expect(notices[0]).toEqual({ type: "unpaused", runId: run.id });
     expect(byHand.outcome).toMatchObject({ kind: "parked", state: "needs_human" });

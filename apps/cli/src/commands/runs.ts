@@ -142,7 +142,8 @@ export async function runRun(cwd: string, values: string[], options: { unsafe?: 
       for (const line of reportLines(reconcileAndSweep(ctx.store, ctx.project, ctx.config, deps))) (deps.print ?? console.log)(line);
       if (numbers.length === 1) {
         queueForRun(ctx, numbers[0]!, deps);
-        return (await driveAndReport(ctx, numbers[0]!, options, deps)).message;
+        // Typing `factory run` is the word to continue a paused run.
+        return (await driveAndReport(ctx, numbers[0]!, { ...options, unpause: true }, deps)).message;
       }
       return runMany(ctx, numbers, options, deps);
     },
@@ -181,7 +182,7 @@ async function runMany(ctx: ServiceContext, numbers: number[], options: { unsafe
   const worker = async () => {
     for (let n = pending.shift(); n !== undefined; n = pending.shift()) {
       try {
-        const { message, outcome } = await driveAndReport(ctx, n, options, depsFor(n));
+        const { message, outcome } = await driveAndReport(ctx, n, { ...options, unpause: true }, depsFor(n));
         if (outcome.kind === "rate_limited") limited = true;
         results.set(n, prefix(n)(message));
       } catch (err) {
@@ -226,7 +227,7 @@ function onSigint() {
 async function driveAndReport(
   ctx: ServiceContext,
   number: number,
-  options: { unsafe?: boolean },
+  options: { unsafe?: boolean; unpause?: boolean },
   deps: RunDeps,
 ): Promise<{ message: string; outcome: DriveOutcome }> {
   const print = deps.print ?? console.log;

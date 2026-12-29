@@ -136,6 +136,11 @@ export interface DriveOptions {
   runId?: string;
   /** Send a run waiting for its author's answers back to triage (default). `factory run` means "they answered"; a scheduler can't know. */
   retriage?: boolean;
+  /**
+   * A person asked to run the issue (`factory run`): that continues its run if it is paused. Without
+   * it a paused run is not driven, whoever picked it.
+   */
+  unpause?: boolean;
 }
 
 export interface Driven {
@@ -179,8 +184,9 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
     run = picked;
   } else {
     run = driver.startRun(number, { unsafe: options.unsafe });
-    // A person asked to run this issue: that continues its paused run.
     if (run.paused_at !== null) {
+      if (!options.unpause) return { outcome: { kind: "stopped", state: run.state, reason: "the run is paused", paused: true }, run };
+      // A person asked to run this issue: that continues its paused run.
       store.setPaused(run.id, false);
       run = store.getRun(run.id)!;
       deps.onNotice?.({ type: "unpaused", runId: run.id });
@@ -274,7 +280,8 @@ export function unpauseRun(ctx: ServiceContext, ref: string): { run: Run; wasPau
   const target = findRun(store, project, ref);
   store.setPaused(target.id, false);
   const run = store.getRun(target.id)!;
-  return { run, wasPaused: target.paused_at !== null, next: continuation(store, project, run, run.state) };
+  // A mark left on a run that ended since was not a pause: nothing could drive it anyway.
+  return { run, wasPaused: isPaused(target), next: continuation(store, project, run, run.state) };
 }
 
 export interface Approved {

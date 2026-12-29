@@ -113,7 +113,7 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 `factory pause <run>` stops one run and keeps it; `factory stop --now` stops every run of a worker and the worker itself.
 
 - The worker driving the run sees the pause within a few seconds, from any terminal or from the web app.
-- It kills the run's agent or the quality gate's check, with every process they started (`taskkill /T` on Windows).
+- It kills the run's agent or the quality gate's check, with every process they started, on Windows too.
 - The run stays in the stage it was in: no round is lost, no loop counter goes up, and no failure is recorded.
   The killed agent is recorded as `cancelled`, not as an error.
 - Its worktree, branch and PR are left as they are.
