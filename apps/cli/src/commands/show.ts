@@ -1,4 +1,4 @@
-import { runFile, runOverview, type AgentUsage, type RunOverview } from "@factory/core";
+import { isPaused, runFile, runOverview, type AgentUsage, type RunOverview } from "@factory/core";
 import { withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
 import type { RunDeps } from "./runs.js";
@@ -10,6 +10,7 @@ function fileList(files: string[], style: Style): string {
 function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, questions, agents }: RunOverview, style: Style): string {
   const lines = [`Run ${style.detail(run.id)}`, `  state:   ${style.state(run.state)}`];
   if (run.waiting_gate) lines.push(`  waiting: ${style.attention(`${run.waiting_gate} gate`)}`);
+  if (isPaused(run)) lines.push(`  paused:  ${style.attention(`since ${run.paused_at}`)} ${style.hint(`(\`factory unpause ${run.id}\` continues it)`)}`);
   // Times merging the default branch sent the run back to the builder, apart from review rounds (loops.max_resyncs).
   if (run.resync_rounds) lines.push(`  resyncs: ${run.resync_rounds}`);
   lines.push(
