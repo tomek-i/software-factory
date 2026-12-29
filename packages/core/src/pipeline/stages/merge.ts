@@ -24,7 +24,7 @@ import {
 import { gateFingerprint, resyncFingerprint } from "../fingerprint.js";
 import { resolveGate, type GateInput } from "../gates.js";
 import { changeReport } from "../hard-rules.js";
-import { mergeSlotDir, takeMergeSlot } from "../merge-slot.js";
+import { mergeSlotDir, takeMergeSlot, type MergeSlot } from "../merge-slot.js";
 import { bullets, pause, readValid, reviewPath, runEvidence, section, verdictPath } from "../shared.js";
 import { isFactoryNote } from "../reviews.js";
 import { answerThreads, postThreadAnswers, reopenedThreads } from "../threads.js";
@@ -37,19 +37,20 @@ import type { StageContext, StepResult } from "./context.js";
  */
 export async function merge(ctx: StageContext, run: Run): Promise<StepResult> {
   const slot = await takeMergeSlot({
-    dir: mergeSlotDir(ctx.deps.project.repo_path),
+    dir: mergeSlotDir(ctx.deps.project),
     runId: run.id,
     issue: run.issue_number,
     readyAt: ctx.deps.store.listEvents(run.id).findLast((e) => e.to_state === "merge")?.created_at ?? run.updated_at,
     signal: ctx.signal,
-    onWait: (after) => ctx.info(run, after === undefined ? "waiting to merge" : `waiting to merge after #${after}`),
+    onWait: (after) => ctx.deps.events?.emit({ type: "merge:wait", runId: run.id, ...(after === undefined ? {} : { after }) }),
   });
   if (!slot) {
     if (ctx.load(run.id).state !== run.state) return undefined; // cancelled while it waited
     return { kind: "stopped", state: run.state, reason: "this worker lost the run while waiting to merge" };
   }
+  if (slot.waited) ctx.deps.events?.emit({ type: "merge:slot", runId: run.id });
   try {
-    return await mergeInTurn(ctx, run);
+    return await mergeInTurn(ctx, run, slot);
   } finally {
     slot.release();
   }
@@ -63,7 +64,7 @@ export async function merge(ctx: StageContext, run: Run): Promise<StepResult> {
  * `merge.open_feedback: fix` goes back to the builder, which costs a re-sync round
  * (loops.max_resyncs), not a review round.
  */
-async function mergeInTurn(ctx: StageContext, run: Run): Promise<StepResult> {
+async function mergeInTurn(ctx: StageContext, run: Run, slot: MergeSlot): Promise<StepResult> {
   const { github, config } = ctx.deps;
   const number = run.pr_number;
   if (number === null) return ctx.escalate(run, "the run has no pull request to merge");
@@ -202,7 +203,7 @@ async function mergeInTurn(ctx: StageContext, run: Run): Promise<StepResult> {
   }
   // The checks and the open feedback are read again right before the merge (no second grace period):
   // a commit pushed, a check re-run or a comment posted while the gate was decided must still be caught.
-  return await mergePullRequest(ctx, run, number, head, git, lookAtFeedback);
+  return await mergePullRequest(ctx, run, number, head, git, lookAtFeedback, slot);
 }
 
 /** `result`: stop with it. `reasons`: what a human has to decide on, none when nothing is open; `data` for the parked move. */
@@ -248,6 +249,7 @@ async function mergePullRequest(
   head: string,
   git: GitEvidence,
   lookAtFeedback: (required: string[]) => FeedbackOutcome,
+  slot: MergeSlot,
 ): Promise<StepResult> {
   const { github, config } = ctx.deps;
   const problems: string[] = [];
@@ -275,6 +277,11 @@ async function mergePullRequest(
     // The last moment to notice a cancel (or a lost lease) before something that cannot be undone.
     if (ctx.load(run.id).state !== run.state) return undefined;
     if (ctx.signal?.aborted) return { kind: "stopped", state: run.state, reason: "this worker lost the run before merging" };
+    // Another run may have merged since this one's re-sync: do the step again, from waiting for the turn.
+    if (!slot.isHeld()) {
+      ctx.info(run, "lost its turn to merge (the machine slept, or a command took too long); waiting for it again");
+      return undefined;
+    }
     // --match-head-commit: GitHub refuses if the PR's head is anything but the commit that passed,
     // so a commit pushed while the checks ran is never merged.
     github.mergePullRequest(number, head, config.merge.method);

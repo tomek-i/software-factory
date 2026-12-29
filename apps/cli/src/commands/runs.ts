@@ -76,6 +76,10 @@ export function formatEvent(event: FactoryEvent, style: Style): string | undefin
       return `[gate] ${style.attention("waiting for a check slot")}: another run on this machine is running its checks`;
     case "gate:slot":
       return "[gate] got a check slot";
+    case "merge:wait":
+      return `[merge] ${style.attention(`waiting to merge${event.after === undefined ? "" : ` after #${event.after}`}`)}`;
+    case "merge:slot":
+      return "[merge] its turn to merge";
     case "info":
       return `    ${event.message}`;
   }

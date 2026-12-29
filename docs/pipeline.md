@@ -377,7 +377,7 @@ In order:
 5. The **merge gate** decides.
 6. Look at the required checks and open feedback once more, then **merge**.
 
-Runs of one project take turns: one at a time goes through these steps, so each PR is tested on top of everything merged before it (see [Merging one at a time](runs.md#merging-one-at-a-time)).
+Runs of one project take turns: one at a time goes through these steps, so each PR is tested on top of the runs merged before it (see [Merging one at a time](runs.md#merging-one-at-a-time)).
 
 ### Re-sync
 

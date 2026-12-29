@@ -55,9 +55,12 @@ describe("takeMergeSlot", () => {
 
   it("does not hold up other projects", async () => {
     const env = { FACTORY_DATA_DIR: tempDir() };
-    const [shop, blog] = [mergeSlotDir("/repos/shop", env), mergeSlotDir("/repos/blog", env)];
+    const [shop, blog] = ["shop", "blog"].map((name) => mergeSlotDir({ repo_path: `/repos/${name}`, github_repo: null }, env)) as [string, string];
     expect(shop).not.toBe(blog);
-    expect(mergeSlotDir("/repos/x/../shop", env)).toBe(shop);
+    expect(mergeSlotDir({ repo_path: "/repos/x/../shop", github_repo: null }, env)).toBe(shop);
+    // Two clones of one repository merge into the same branch.
+    const clone = (repo_path: string, github_repo: string) => mergeSlotDir({ repo_path, github_repo }, env);
+    expect(clone("/a/shop", "acme/shop")).toBe(clone("/b/shop", "Acme/Shop"));
     const a = (await takeMergeSlot(run(shop, 1)))!;
     const b = (await takeMergeSlot(run(blog, 2)))!;
     expect([a.waited, b.waited]).toEqual([false, false]);
@@ -79,6 +82,21 @@ describe("takeMergeSlot", () => {
     slot.release();
   });
 
+  it("knows when another run took over its lease, and leaves that run's slot alone", async () => {
+    const dir = tempDir();
+    const slot = (await takeMergeSlot(run(dir, 1)))!;
+    expect(slot.isHeld()).toBe(true);
+    const old = new Date(Date.now() - 60 * 60_000);
+    utimesSync(slot.file, old, old);
+    const other = (await takeMergeSlot(run(dir, 2)))!;
+
+    expect([slot.isHeld(), other.isHeld()]).toEqual([false, true]);
+    slot.release();
+    expect(other.isHeld()).toBe(true);
+    other.release();
+    expect(other.isHeld()).toBe(false);
+  });
+
   it("does not wait behind a run whose process died, or that stopped looking", async () => {
     const dir = tempDir();
     mkdirSync(dir, { recursive: true });
@@ -92,6 +110,7 @@ describe("takeMergeSlot", () => {
 
     expect(slot.waited).toBe(false);
     expect(mergeSlotWaitOf(dir, "run-1")).toBeUndefined();
+    expect(readdirSync(dir)).not.toContain("wait-run-1.json");
     slot.release();
   });
 

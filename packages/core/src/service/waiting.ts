@@ -74,7 +74,7 @@ export function waitingOn(store: Store, project: Project, run: Run): Waiting {
   if (run.state !== "needs_human") {
     // Read from the run folder: the run may be driven by another process, such as a child of `factory serve`.
     const checkSlot = run.state === "gate" || run.state === "merge" ? checkSlotWaitOf(runDirOf(project.repo_path, run.id)) : undefined;
-    const mergeSlot = run.state === "merge" ? mergeSlotWaitOf(mergeSlotDir(project.repo_path), run.id) : undefined;
+    const mergeSlot = run.state === "merge" ? mergeSlotWaitOf(mergeSlotDir(project), run.id) : undefined;
     return { ...issueClosed, ...(checkSlot ? { checkSlot } : {}), ...(mergeSlot ? { mergeSlot } : {}) };
   }
   const parked = parkingEvent(store.listEvents(run.id));

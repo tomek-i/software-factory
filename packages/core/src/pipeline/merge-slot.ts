@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { BUSY_LIMIT_MS, held, tryTake, type CheckSlot } from "../gate/slots.js";
 import { factoryDataDir } from "../github/attachments.js";
 import { projectPathKey } from "../registry.js";
+import type { Project } from "../store/store.js";
 import { isAlive } from "../util/process.js";
 import { pause } from "./shared.js";
 
@@ -53,8 +54,10 @@ const POLL_MS = 1_000;
 // blocked: it loses its place until it looks again, never the slot.
 const WAIT_STALE_MS = 60_000;
 
-export function mergeSlotDir(repoPath: string, env: NodeJS.ProcessEnv = process.env): string {
-  const key = createHash("sha256").update(projectPathKey(repoPath)).digest("hex").slice(0, 16);
+/** By GitHub repository, so two clones of one on this machine share its slot; by folder without one. */
+export function mergeSlotDir(project: Pick<Project, "repo_path" | "github_repo">, env: NodeJS.ProcessEnv = process.env): string {
+  const id = project.github_repo?.toLowerCase() ?? projectPathKey(project.repo_path);
+  const key = createHash("sha256").update(id).digest("hex").slice(0, 16);
   return join(factoryDataDir(env), "merge-slots", key);
 }
 
@@ -123,7 +126,10 @@ function readWait(file: string): (Waiter & MergeSlotWait) | undefined {
   try {
     if (Date.now() - statSync(file).mtimeMs > WAIT_STALE_MS) return undefined;
     const wait = JSON.parse(readFileSync(file, "utf8")) as Waiter & MergeSlotWait & { pid: number };
-    return isAlive(wait.pid) ? wait : undefined;
+    if (isAlive(wait.pid)) return wait;
+    // Its run may never come back to remove it.
+    rmSync(file, { force: true });
+    return undefined;
   } catch {
     return undefined;
   }

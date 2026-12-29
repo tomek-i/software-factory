@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { factoryConfigSchema } from "@factory/shared";
 import { describe, expect, it } from "vitest";
 import { buildStep, READY, setup, TRIAGE } from "../../test/driver-setup.js";
@@ -28,6 +30,8 @@ function twoRuns() {
   store.upsertIssue(project.id, { ...store.getIssue(project.id, 12)!, number: 13, title: "Add the other feature" });
   store.setQueued(project.id, 13, true);
 
+  /** Called on each look at PR #7's required checks; they are pending while it says so. */
+  const checks: { pending?: () => boolean } = {};
   const log: string[] = [];
   const branches: string[] = [];
   const merged = new Map<number, string>();
@@ -40,6 +44,7 @@ function twoRuns() {
       const head = mergeCommit ?? git(remote, "rev-parse", `refs/heads/${branches[number - 7]}`);
       return { number, state: mergeCommit ? "merged" : "open", draft: false, head, ...(mergeCommit ? { mergeCommit } : {}) };
     },
+    requiredChecks: (number) => (number === 7 && checks.pending?.() ? [{ name: "ci", bucket: "pending" }] : []),
     // As with branch protection that wants an up-to-date branch: anything but a fast-forward is refused.
     mergePullRequest: (number, head) => {
       git(root, "push", "-q", "origin", `${head}:refs/heads/main`);
@@ -65,6 +70,7 @@ function twoRuns() {
     second,
     log,
     merged,
+    checks,
     /** Takes both runs to the merge gate and approves them, #12 first. */
     async approved() {
       const a = first.startRun(12);
@@ -97,10 +103,30 @@ describe("PipelineDriver merge slot: one merge at a time per project", () => {
     expect(git(root, "merge-base", merged.get(7)!, merged.get(8)!)).toBe(merged.get(7));
   });
 
+  it("does not merge once it lost its turn while working, and re-syncs with what merged meanwhile", async () => {
+    const { project, root, first, second, log, merged, approved, checks } = twoRuns();
+    const { a, b } = await approved();
+    let other: Promise<unknown> | undefined;
+    // As after a sleep: #12's lease runs out while it waits for its checks, past its re-sync, and #13 merges meanwhile.
+    checks.pending = () => {
+      if (!other) {
+        rmSync(join(mergeSlotDir(project), "slot.lock"));
+        other = second.drive(b.id);
+      }
+      return !merged.has(8);
+    };
+
+    expect(await first.drive(a.id)).toEqual({ kind: "finished", state: "done" });
+    expect(await other).toEqual({ kind: "finished", state: "done" });
+
+    expect(log).toEqual(["re-sync by first", "re-sync by second", "merge #8", "re-sync by first", "merge #7"]);
+    expect(git(root, "merge-base", merged.get(7)!, merged.get(8)!)).toBe(merged.get(8));
+  });
+
   it("says which issue a waiting run merges after, and stops waiting at once when cancelled, leaving nothing behind", async () => {
-    const { store, project, root, second, log, approved } = twoRuns();
+    const { store, project, second, log, approved } = twoRuns();
     const { b } = await approved();
-    const slot = (await takeMergeSlot({ dir: mergeSlotDir(root), runId: "other", issue: 12, readyAt: "2026-01-01T00:00:00Z" }))!;
+    const slot = (await takeMergeSlot({ dir: mergeSlotDir(project), runId: "other", issue: 12, readyAt: "2026-01-01T00:00:00Z" }))!;
 
     const driving = second.drive(b.id);
     const waiting = () => waitingOn(store, project, store.getRun(b.id)!).mergeSlot;
@@ -112,15 +138,15 @@ describe("PipelineDriver merge slot: one merge at a time per project", () => {
     expect(log).toEqual([]);
     slot.release();
     // Free for the next: the cancelled run holds no place in the queue.
-    const next = await takeMergeSlot({ dir: mergeSlotDir(root), runId: "next", issue: 14, readyAt: "2027-01-01T00:00:00Z" });
+    const next = await takeMergeSlot({ dir: mergeSlotDir(project), runId: "next", issue: 14, readyAt: "2027-01-01T00:00:00Z" });
     expect(next!.waited).toBe(false);
     next!.release();
   });
 
   it("leaves a run paused while it waits in the merge stage", async () => {
-    const { store, root, second, approved } = twoRuns();
+    const { store, project, second, approved } = twoRuns();
     const { b } = await approved();
-    const slot = (await takeMergeSlot({ dir: mergeSlotDir(root), runId: "other", issue: 12, readyAt: "2026-01-01T00:00:00Z" }))!;
+    const slot = (await takeMergeSlot({ dir: mergeSlotDir(project), runId: "other", issue: 12, readyAt: "2026-01-01T00:00:00Z" }))!;
     const driving = second.drive(b.id);
     store.setPaused(b.id, true);
 

@@ -87,10 +87,10 @@ describe("factory run", () => {
     await run();
     const store = new Store(join(dir, ".factory", "factory.db"));
     const { id } = store.listRuns({})[0]!;
-    const { repo_path } = store.listProjects()[0]!;
+    const project = store.listProjects()[0]!;
     store.writeState(id, "merge", { waiting_gate: null });
     store.close();
-    const slots = mergeSlotDir(repo_path);
+    const slots = mergeSlotDir(project);
     const holder = (await takeMergeSlot({ dir: slots, runId: "other", issue: 11, readyAt: "2026-01-01T00:00:00Z" }))!;
     const stop = new AbortController();
     const waiting = takeMergeSlot({ dir: slots, runId: id, issue: 12, readyAt: "2026-01-02T00:00:00Z", signal: stop.signal });

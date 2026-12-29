@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { DraftDetail, ServerEvent } from "./api";
 import { sessionToken, TOKEN_HEADER } from "./session";
 
-type RunEvent = Extract<ServerEvent, { type: "run" }>["event"] & { name?: string; passed?: boolean };
+type RunEvent = Extract<ServerEvent, { type: "run" }>["event"] & { name?: string; passed?: boolean; after?: number };
 
 /** A run's progress as one line, the way `factory run` prints it, or undefined for one not worth showing. */
 export function activityLine(event: RunEvent): string | undefined {
@@ -20,6 +20,10 @@ export function activityLine(event: RunEvent): string | undefined {
       return "waiting for a check slot";
     case "gate:slot":
       return "got a check slot";
+    case "merge:wait":
+      return `waiting to merge${event.after === undefined ? "" : ` after #${event.after}`}`;
+    case "merge:slot":
+      return "its turn to merge";
     case "info":
       return event.message;
     default:
@@ -113,8 +117,8 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           if (event.type === "run") {
             const line = activityLine(event.event);
             if (line) setLive((l) => ({ ...l, activity: { ...l.activity, [event.event.runId]: line } }));
-            // A wait for a check slot shows on the run's row, which comes from the server.
-            if (["run:state", "gate:wait", "gate:slot"].includes(event.event.type)) void refetch();
+            // A wait for a check slot or to merge shows on the run's row, which comes from the server.
+            if (["run:state", "gate:wait", "gate:slot", "merge:wait", "merge:slot"].includes(event.event.type)) void refetch();
             return;
           }
           // An issue writer's progress goes onto its draft's page as it comes, without refetching anything.
