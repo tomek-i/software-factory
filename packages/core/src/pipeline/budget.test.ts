@@ -199,7 +199,7 @@ describe("budgetReached and StageContext.overBudget", () => {
     expect(reached?.also).toBeUndefined();
   });
 
-  it("parks before a loop back to build (gate, review or merge) when the round that ends there reached its limit", () => {
+  it("parks before a loop back to build (gate, review or merge) when the round that ends there reached its limit", async () => {
     const { store, ctx, current, lastMove } = spent({ round_usd: 3 }, [
       ["builder", 2],
       ["verifier", 1.5],
@@ -208,7 +208,7 @@ describe("budgetReached and StageContext.overBudget", () => {
     // Never read: the budget stops the run before the move that needs it.
     const evidence = {} as Evidence;
 
-    expect(ctx.loopBack(current, "the verifier confirmed 1 of 1 blocking findings", { round: 1 }, evidence, "reviews", "reviews still have confirmed findings", park)).toBeUndefined();
+    expect(await ctx.loopBack(current, "the verifier confirmed 1 of 1 blocking findings", { round: 1 }, evidence, "reviews", "reviews still have confirmed findings", park)).toBeUndefined();
 
     expect(park).not.toHaveBeenCalled();
     expect(store.getRun(current.id)).toMatchObject({ state: "needs_human", parked_from: "review", build_iterations: 0, review_rounds: 0 });

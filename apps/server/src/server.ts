@@ -166,6 +166,8 @@ export interface RunDetail {
   leftover?: { worktree: string; branch: string; kept?: string };
   /** What a run waiting for its author asked them; agent text derived from the issue. */
   questions?: string[];
+  /** What the settler decided about each loop stop, oldest first, in a line; agent text. */
+  settled?: string[];
 }
 
 /** An answer goes into the issue's description, which GitHub caps at 65536 characters. */
@@ -483,6 +485,7 @@ export function createServer(options: ServerOptions): FastifyInstance {
       ),
       sections: overview.sections.map((s) => redactSection(s, redact)),
       ...(overview.questions ? { questions: overview.questions.map(redact) } : {}),
+      ...(overview.settled ? { settled: overview.settled.map(redact) } : {}),
       ...(overview.leftover
         ? {
             leftover: {

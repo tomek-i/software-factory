@@ -80,6 +80,7 @@ export const AGENT_ROLES = [
   "builder",
   "reviewer",
   "verifier",
+  "settler",
   "capture",
   "approver",
   "learner",
@@ -126,6 +127,8 @@ export const DEFAULT_MODELS = {
     reviewer: { model: "sonnet", effort: "medium" },
     // A different model from the reviewers it checks.
     verifier: { model: "sonnet" },
+    // Rare, and a wrong call costs a round or lets something through.
+    settler: { model: "opus", effort: "medium" },
     approver: { model: "opus" },
     capture: { model: "haiku", effort: "low" },
     learner: { model: "sonnet", effort: "medium" },
@@ -223,6 +226,8 @@ export const factoryConfigSchema = z.object({
       // Times the merge stage may go back to the builder because the default branch conflicted or
       // broke the quality gate, or (merge.open_feedback: fix) for open feedback; counted apart from review rounds.
       max_resyncs: z.number().int().min(1).default(3),
+      // Let an agent decide what happens when a loop back to the builder reaches its cap or stalls.
+      settle: z.boolean().default(false),
     })
     .prefault({}),
   // What a run's agents may spend, in USD, before it stops for a human. Unset: no limit. Checked

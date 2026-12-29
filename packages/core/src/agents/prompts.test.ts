@@ -215,7 +215,7 @@ describe("issueBlock", () => {
 });
 
 describe("toolsFor", () => {
-  const roles = ["issue_writer", "triage", "refine", "critic", "builder", "reviewer", "verifier", "approver", "capture", "learner"] as const;
+  const roles = ["issue_writer", "triage", "refine", "critic", "builder", "reviewer", "verifier", "settler", "approver", "capture", "learner"] as const;
   const profile = (role: (typeof roles)[number]) => permissionProfile(role, { runDirFromCwd: "../..", outputFile: join(tempDir(), "out.md") });
 
   it("gives the roles without a shell file tools only, and the builder a shell too", () => {
@@ -245,7 +245,7 @@ describe("permissionProfile", () => {
   // docs/agent-permissions.md tells users that reads are not limited, apart from the issue
   // writer's folders. If a profile starts limiting reads, that doc must change with it.
   it("lets every role read without a path limit, and only the issue writer has read denies", () => {
-    const roles = ["issue_writer", "triage", "refine", "critic", "builder", "reviewer", "verifier", "approver", "capture", "learner"] as const;
+    const roles = ["issue_writer", "triage", "refine", "critic", "builder", "reviewer", "verifier", "settler", "approver", "capture", "learner"] as const;
     for (const role of roles) {
       const { permissions } = permissionProfile(role, { runDirFromCwd: "../..", outputFile: join(tempDir(), "out.md") });
       expect(permissions.allow).toEqual(expect.arrayContaining(["Read", "Grep", "Glob"]));

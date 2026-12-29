@@ -4,6 +4,7 @@ import { isBlocking, isTerminal, parseVerdict, VerdictParseError, type Finding, 
 import { acceptanceCount, readAcceptanceRecord, type CriterionResult } from "../pipeline/acceptance.js";
 import { CLEANUP_MARKER } from "../pipeline/cleanup.js";
 import { refutedFindings, runDirOf } from "../pipeline/driver.js";
+import { settledOf, settledText } from "../pipeline/settled.js";
 import { section } from "../pipeline/shared.js";
 import type { AgentRun, Project, Run, Store } from "../store/store.js";
 import { ServiceError } from "./errors.js";
@@ -72,6 +73,7 @@ export function resolveInRunDir(runDir: string, file: string, files: string[]): 
     build: "build.md",
     checks: latestChecks(files),
     capture: latestRoundFile(files, "round", "capture-report.md"),
+    settle: latestRoundFile(files, "round", "settle.md"),
     approval: "approval.md",
     learn: "learn.md",
   };
@@ -79,7 +81,7 @@ export function resolveInRunDir(runDir: string, file: string, files: string[]): 
     const path = short[file];
     if (!path) {
       const missing =
-        file === "checks" ? "No round has a checks.md yet" : file === "capture" ? "No round has a capture-report.md yet" : `No spec round has a ${file}.md yet`;
+        file === "checks" ? "No round has a checks.md yet" : file === "capture" || file === "settle" ? `No round has a ${file === "capture" ? "capture-report" : "settle"}.md yet` : `No spec round has a ${file}.md yet`;
       throw new ServiceError(`${missing}. Files in the run folder:\n${plainFileList(files)}`);
     }
     return path;
@@ -134,6 +136,8 @@ export interface RunOverview {
   leftover?: Leftover;
   /** What a run waiting for its author (`needs_info`) asked them. Agent text derived from the issue: show it as text only. */
   questions?: string[];
+  /** What the settler decided when a loop stopped, oldest first: "settled by the agent: another round · ...". Agent text. */
+  settled?: string[];
   /** Its agents in the order they ran, with what each cost. Usage is null for agents from before it was recorded. */
   agents: AgentUsage[];
 }
@@ -261,6 +265,7 @@ function sectionsOf(runDir: string, files: string[]): OverviewSection[] {
     sections.push({ kind: "capture", path: capture, summary: summary.split(/\r?\n/).flatMap((l) => /^[-*]\s+(.+)$/.exec(l.trim())?.[1] ?? []) });
   }
 
+  summarise(latestRoundFile(files, "round", "settle.md"), "settle", "DECISION");
   // The merge stage: the quality gate again after merging the default branch in, and the approver's call.
   summarise(round && `${round}/resync/checks.md`, "checks", "GATE");
   summarise("approval.md", "approver", "DECISION");
@@ -280,6 +285,7 @@ export function runOverview(store: Store, project: Project, ref: string): RunOve
   const budget = budgetReached && { ...budgetReached, reason: parkingEvent(store.listEvents(run.id))?.reason ?? "" };
   const leftover = leftoverOf(run, runDir);
   const questions = questionsOf(store, run, runDir, files);
+  const settled = store.listEvents(run.id).flatMap((e) => settledOf(e) ?? []).map(settledText);
   return {
     run,
     issueTitle,
@@ -293,6 +299,7 @@ export function runOverview(store: Store, project: Project, ref: string): RunOve
     ...(mergeSlot ? { mergeSlot } : {}),
     ...(leftover ? { leftover } : {}),
     ...(questions ? { questions } : {}),
+    ...(settled.length ? { settled } : {}),
     agents: store.listAgentRuns(run.id).map((a) => ({
       role: a.role,
       model: a.model,

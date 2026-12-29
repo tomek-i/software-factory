@@ -116,6 +116,7 @@ A loop sends a run back to an earlier stage. Each has a cap; at the cap the run 
 | `max_build_iterations` | 5 | failed checks sending the build back |
 | `max_review_rounds` | 3 | confirmed review findings sending the build back |
 | `max_resyncs` | 3 | the merge stage sending the build back: conflicts, failed re-checks, open feedback with `fix` |
+| `settle` | `false` | not a cap: `true` lets an agent decide what happens when a loop back to the build stops, before you are asked ([The settler](pipeline.md#the-settler)) |
 
 ## budget
 

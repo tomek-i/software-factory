@@ -4,6 +4,7 @@ import { isTrustedIssue } from "@factory/shared";
 import { permissionProfile, renderTask, rolePrompt, writeRoleFiles } from "../../agents/prompts.js";
 import { runTurn } from "../../agents/turn.js";
 import type { Run } from "../../store/store.js";
+import { settlerInstructions } from "../settled.js";
 import { latestRoundWith, latestSpecRound, quietMentions, readValid, REFINE_END_MARKER, REFINE_MARKER, refined, section, specFile, withoutMarkers, withSpecSection } from "../shared.js";
 import type { StageContext, StepResult } from "./context.js";
 
@@ -36,6 +37,8 @@ export async function refine(ctx: StageContext, run: Run): Promise<StepResult> {
     .filter((d) => d.actor === "human" && (d.gate === "critic" || d.gate === "escalation") && d.created_at >= lastRefine)
     .at(-1);
   if (human) sections.push({ title: "A human sent the spec back with this comment", body: human.comment });
+  const settled = settlerInstructions(ctx.deps.store.listEvents(run.id), lastRefine);
+  if (settled?.to === "refine") sections.push({ title: "Why the build came back to the spec", body: `The build could not get past a loop, and an agent that looked into it says the spec has to change:\n\n${settled.instructions}` });
 
   const turn = await runTurn({
     run: ctx.deps.runAgent,

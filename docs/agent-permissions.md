@@ -53,6 +53,7 @@ A repo overrides it with `.factory/prompts/<role>.md` on its default branch.
 | Reviewers | no | `round-N/change.diff` and the code around it | only their own review file, so one lens cannot change another's verdict | `.factory/prompts/reviewer.md` plus `review-<lens>.md` |
 | Reviewer, acceptance lens | no | `round-N/change.diff`, the code and the engine's numbered acceptance criteria | only `acceptance.md` | `.factory/prompts/reviewer.md` plus `review-acceptance.md` |
 | Verifier | no | `round-N/change.diff` and the code | only `verify.md` | `.factory/prompts/verifier.md` |
+| Settler | no | why the loop stopped, that round's reports and the code | only `settle.md` | `.factory/prompts/settler.md` |
 | Approver | no | the run's reports and `approval.diff` | only `approval.md` | `.factory/prompts/approver.md` |
 | Capture | no | the issue, the triage scope and `round-N/change.diff` | only `capture.md` | `.factory/prompts/capture.md` |
 | Learner | no | the run's reports, reviews and decisions | only `learn.md` | `.factory/prompts/learner.md` |

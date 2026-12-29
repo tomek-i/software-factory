@@ -10,6 +10,7 @@ import {
 import type { IssueState, PullRequestState } from "../github/port.js";
 import type { Run, RunEvent, RunPatch, StatePatch, Store } from "../store/store.js";
 import { findingsFingerprint } from "./fingerprint.js";
+import { MAX_SETTLER_ROUNDS, settlerRounds, type Settled, type SettledLoop } from "./settled.js";
 
 /**
  * Forward edges of the pipeline. Every non-terminal state may additionally move to needs_human,
@@ -94,6 +95,8 @@ export interface Evidence {
 
 interface GuardContext {
   run: Run;
+  /** The settler granted one round past the loop's cap. */
+  settled: boolean;
   config: FactoryConfig;
   evidence: Evidence;
 }
@@ -104,8 +107,8 @@ type Guard = (ctx: GuardContext) => string[];
  * Loop caps count total attempts: max_build_iterations 5 means at most 5 builds (the first plus
  * 4 rebuilds). The counters store how many times the loop has gone round again.
  */
-function capProblem(again: number, max: number, what: string): string[] {
-  return again + 1 >= max ? [`${what} cap reached (${max})`] : [];
+function capProblem(again: number, max: number, what: string, settled = false): string[] {
+  return !settled && again + 1 >= max ? [`${what} cap reached (${max})`] : [];
 }
 
 function cleanAndPushed(evidence: Evidence): string[] {
@@ -167,13 +170,13 @@ const GUARDS: Partial<Record<`${RunState}->${RunState}`, Guard>> = {
     return [...problems, ...cleanAndPushed(evidence)];
   },
   "gate->review": ({ evidence }) => [...checksOnHead(evidence, "PASS"), ...cleanAndPushed(evidence)],
-  "gate->build": ({ run, config, evidence }) => [
+  "gate->build": ({ run, config, evidence, settled }) => [
     ...checksOnHead(evidence, "FAIL"),
-    ...capProblem(run.build_iterations, config.loops.max_build_iterations, "build iteration"),
+    ...capProblem(run.build_iterations, config.loops.max_build_iterations, "build iteration", settled),
   ],
-  "review->build": ({ run, config, evidence }) => [
+  "review->build": ({ run, config, evidence, settled }) => [
     ...(evidence.verdict("verify").header.VERDICT === "CONFIRMED" ? [] : ["no confirmed findings to fix"]),
-    ...capProblem(run.review_rounds, config.loops.max_review_rounds, "review round"),
+    ...capProblem(run.review_rounds, config.loops.max_review_rounds, "review round", settled),
   ],
   // Reviews must be clear and must have looked at exactly the commit that passed the gate.
   "review->capture": ({ evidence }) => [
@@ -190,7 +193,7 @@ const GUARDS: Partial<Record<`${RunState}->${RunState}`, Guard>> = {
     return pr.state === "merged" ? [] : [`PR #${pr.number} is ${pr.state}, not merged`];
   },
   // A failed re-sync (conflict, failing re-gate) or open feedback on the PR is no review finding, so it has its own cap.
-  "merge->build": ({ run, config }) => capProblem(run.resync_rounds, config.loops.max_resyncs, "re-sync round"),
+  "merge->build": ({ run, config, settled }) => capProblem(run.resync_rounds, config.loops.max_resyncs, "re-sync round", settled),
 };
 
 type Edge = `${RunState}->${RunState}`;
@@ -338,6 +341,8 @@ export interface TransitionOptions {
   patch?: RunPatch;
   /** Worker holding the run's lease. Required when the run is leased. */
   owner?: string;
+  /** The settler's decision to go round this loop once more: lifts its cap and the stall for this move only. */
+  settled?: Settled;
 }
 
 export interface ResumeOptions {
@@ -380,15 +385,20 @@ export class RunMachine {
     const edge: Edge = `${from}->${to}`;
     const guard = GUARDS[edge];
     let loop: LoopFailure | undefined;
+    const { settled } = options;
+    if (settled) {
+      if (!LOOPS[edge] || settled.loop !== from) throw new TransitionError(runId, from, to, ["the settler only grants another round of the loop that stopped"]);
+      this.checkSettlerRounds(run, to, settled.loop);
+    }
     if (guard) {
       if (!options.evidence) throw new TransitionError(runId, from, to, ["evidence is required for this move"]);
-      const problems = runGuard(guard, { run, config: this.config, evidence: options.evidence });
+      const problems = runGuard(guard, { run, config: this.config, evidence: options.evidence, settled: settled !== undefined });
       const spec = LOOPS[edge];
       loop = spec && loopFailure(spec, run, options.evidence);
-      const stall = spec && loop && stallOf(this.store.listEvents(runId), edge, spec, loop);
+      const stall = !settled && spec && loop && stallOf(this.store.listEvents(runId), edge, spec, loop);
       // Listed first: when the cap applies in the same round, the stall is the better reason.
       if (stall) problems.unshift(stall.reason);
-      if (problems.length) throw new TransitionError(runId, from, to, problems, stall);
+      if (problems.length) throw new TransitionError(runId, from, to, problems, stall || undefined);
     }
 
     const patch: StatePatch = {
@@ -400,6 +410,28 @@ export class RunMachine {
     // The fingerprint goes into the loop's event, so stall detection survives a restarted worker.
     const data = loop ? withLoopData(options.data, loop) : options.data;
     return this.commit(run, to, patch, () => this.store.appendEvent(runId, from, to, options.reason, data));
+  }
+
+  /**
+   * The settler's other two moves out of a stopped loop: back to a stage before the builder's, as far
+   * as a human could send it, or (`to` the stage it is in) on with what it accepted. The loop
+   * counters stay, so the cap still binds when the run comes back.
+   */
+  settle(runId: string, to: RunState, settled: Settled, options: { reason: string; owner?: string }): Run {
+    const run = this.load(runId);
+    const from = run.state;
+    this.checkLease(run, to, options.owner);
+    if (from !== settled.loop) throw new TransitionError(runId, from, to, [`the ${settled.loop} loop is not what stopped`]);
+    const allowed = settled.decision === "ACCEPT" ? from === "merge" && to === from : to !== "build" && sendBackTargets({ parked_from: from }).includes(to);
+    if (!allowed) throw new TransitionError(runId, from, to, [`the settler cannot move a run from ${from} to ${to}`]);
+    this.checkSettlerRounds(run, to, settled.loop);
+    return this.commit(run, to, {}, () => this.store.appendEvent(runId, from, to, options.reason, { settled }));
+  }
+
+  private checkSettlerRounds(run: Run, to: RunState, loop: SettledLoop): void {
+    if (settlerRounds(this.store.listEvents(run.id), loop) >= MAX_SETTLER_ROUNDS) {
+      throw new TransitionError(run.id, run.state, to, [`the settler already had its ${MAX_SETTLER_ROUNDS} rounds on the ${loop} loop`]);
+    }
   }
 
   /** A human resolves a parked run: approve it onward, send it back, reject or cancel it. */

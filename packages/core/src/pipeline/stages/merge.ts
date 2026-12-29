@@ -27,6 +27,7 @@ import { changeReport } from "../hard-rules.js";
 import { mergeSlotDir, takeMergeSlot, type MergeSlot } from "../merge-slot.js";
 import { bullets, pause, readValid, reviewPath, runEvidence, section, verdictPath } from "../shared.js";
 import { isFactoryNote } from "../reviews.js";
+import { acceptedChecks } from "../settled.js";
 import { answerThreads, postThreadAnswers, reopenedThreads } from "../threads.js";
 import type { StageContext, StepResult } from "./context.js";
 
@@ -40,7 +41,7 @@ export async function merge(ctx: StageContext, run: Run): Promise<StepResult> {
     dir: mergeSlotDir(ctx.deps.project),
     runId: run.id,
     issue: run.issue_number,
-    readyAt: ctx.deps.store.listEvents(run.id).findLast((e) => e.to_state === "merge")?.created_at ?? run.updated_at,
+    readyAt: ctx.deps.store.listEvents(run.id).findLast((e) => e.to_state === "merge" && e.from_state !== "merge")?.created_at ?? run.updated_at,
     signal: ctx.signal,
     onWait: (after) => ctx.deps.events?.emit({ type: "merge:wait", runId: run.id, ...(after === undefined ? {} : { after }) }),
   });
@@ -99,7 +100,7 @@ async function mergeInTurn(ctx: StageContext, run: Run, slot: MergeSlot): Promis
    * the builder (`result`), or the reasons a human has to decide on (none when nothing is open). What
    * the human approval covering `head` saw no longer counts: that human chose to merge anyway.
    */
-  const lookAtFeedback = (required: string[]): FeedbackOutcome => {
+  const lookAtFeedback = async (required: string[]): Promise<FeedbackOutcome> => {
     const mode = config.merge.open_feedback;
     // Factory notes a human opened again after the factory resolved them are that human's feedback now.
     const reopened = reopenedThreads(dir);
@@ -121,7 +122,7 @@ async function mergeInTurn(ctx: StageContext, run: Run, slot: MergeSlot): Promis
       // Only what it is sent back for: the factory's notes are answered by the thread pass.
       writeFileSync(feedbackPath, feedbackReport(config, number, theirs));
       const why = `open feedback on PR #${number}: ${feedbackReasons(theirs).join("; ")}`;
-      return { result: backToBuild(why, { openFeedback: feedbackData(theirs) }, resyncFingerprint({ feedback: feedbackKeys(theirs) })) };
+      return { result: await backToBuild(why, { openFeedback: feedbackData(theirs) }, resyncFingerprint({ feedback: feedbackKeys(theirs) })) };
     }
     // For the builder, should a human send the run back with them.
     writeFileSync(feedbackPath, feedbackReport(config, number, open));
@@ -171,7 +172,7 @@ async function mergeInTurn(ctx: StageContext, run: Run, slot: MergeSlot): Promis
   }
   if ("result" in checks) return checks.result;
   const checksNote = checks.passed.length ? [`required checks passed on ${head.slice(0, 7)}: ${checks.passed.join(", ")}`] : [];
-  const feedback = lookAtFeedback(checks.required);
+  const feedback = await lookAtFeedback(checks.required);
   if ("result" in feedback) return feedback.result;
 
   // Open feedback needs a decision even when an earlier approval covers this commit.
@@ -211,13 +212,16 @@ type FeedbackOutcome = { result: StepResult } | { reasons: string[]; data?: Reco
 
 /**
  * The open feedback the human approval that still covers `head` was parked with ("merge anyway").
- * A new commit from the builder, or a new thread or failed check, is not covered.
+ * A new commit from the builder, or a new thread or failed check, is not covered. The failed checks
+ * the settler accepted on `head` count too.
  */
 function acknowledgedFeedback(ctx: StageContext, run: Run, worktree: Worktree, head: string): Acknowledged {
-  if (!approvalCovers(ctx, run, worktree, head)) return { threads: [], checks: [] };
   const events = ctx.deps.store.listEvents(run.id);
+  const accepted = acceptedChecks(events, head);
+  if (!approvalCovers(ctx, run, worktree, head)) return { threads: [], checks: accepted };
   const approval = events.findLastIndex((e) => e.from_state === "needs_human" && e.to_state === "merge" && (e.data as { gate?: unknown } | null)?.gate === "merge");
-  return acknowledgedBy(events, approval);
+  const { threads, checks } = acknowledgedBy(events, approval);
+  return { threads, checks: [...checks, ...accepted] };
 }
 
 /**
@@ -248,7 +252,7 @@ async function mergePullRequest(
   number: number,
   head: string,
   git: GitEvidence,
-  lookAtFeedback: (required: string[]) => FeedbackOutcome,
+  lookAtFeedback: (required: string[]) => Promise<FeedbackOutcome>,
   slot: MergeSlot,
 ): Promise<StepResult> {
   const { github, config } = ctx.deps;
@@ -267,7 +271,7 @@ async function mergePullRequest(
     return ctx.escalate(run, `could not merge PR #${number}: ${(err as Error).message}`);
   }
   // Bots post late and people comment after an approval: what is open now still counts.
-  const feedback = lookAtFeedback(required);
+  const feedback = await lookAtFeedback(required);
   if ("result" in feedback) return feedback.result;
   if (feedback.reasons.length) {
     const gate = resolveGate({ mode: config.gates.merge, hardRuleHits: [], unsafe: run.unsafe, forceHumanReasons: feedback.reasons });

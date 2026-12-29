@@ -217,6 +217,18 @@ function RunPage({ project, id }: { project: string; id: string }) {
                   )}
                 </div>
               )}
+              {data.settled && data.settled.length > 0 && (
+                <div className="space-y-1">
+                  <h3 className="text-sm font-medium">Loop stops an agent looked at</h3>
+                  <ul className="list-disc space-y-1 pl-5 text-sm" aria-label="Loop stops an agent looked at">
+                    {data.settled.map((s, i) => (
+                      <li key={i} className="whitespace-pre-wrap break-words">
+                        {s}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <OpenFeedback run={run} />
               {run.pausedAt && (
                 <p className="text-sm text-muted-foreground" role="note">

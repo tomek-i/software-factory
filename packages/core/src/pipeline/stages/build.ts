@@ -8,6 +8,7 @@ import { branchName, createWorktree, gitEvidence, snapshot, type GitEvidence, ty
 import type { Issue, Run } from "../../store/store.js";
 import { feedbackFile } from "../feedback.js";
 import { changeSummary } from "../hard-rules.js";
+import { settlerInstructions } from "../settled.js";
 import { DEFAULT_PORT_BASE, LONG_SUMMARY_BULLET, longSummaryBullets, prBody, readValid, runEvidence, section } from "../shared.js";
 import type { StageContext, StepResult } from "./context.js";
 
@@ -222,6 +223,10 @@ function followUpReasons(ctx: StageContext, run: Run): string[] {
     .filter((d) => d.actor === "human" && d.created_at >= lastBuild)
     .at(-1);
   if (human) parts.push("", `A human sent this back to you with this comment: ${human.comment}`);
+  const settled = settlerInstructions(events, lastBuild);
+  if (settled) {
+    parts.push("", "The rounds so far did not get past this, so an agent looked into why and suggests, for this round:", "", settled.instructions!, "", "Check it against the code. It does not widen the issue, and tests and checks are never weakened to pass.");
+  }
   return parts.length && parts[0] === "" ? parts.slice(1) : parts;
 }
 

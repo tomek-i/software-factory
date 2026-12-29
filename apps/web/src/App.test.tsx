@@ -815,6 +815,15 @@ describe("run details", () => {
     await waitFor(() => expect(server.posts.at(-1)).toEqual({ path: "/api/projects/p1/runs/run-2/cancel", body: { state: "needs_human" } }));
   });
 
+  it("lists what the settler decided about a loop that stopped, as text", async () => {
+    server.runs = [runRow({ id: "run-3", issue: 13, state: "build", waitingGate: null })];
+    const detail = server.detail;
+    server.detail = (run) => ({ ...detail(run), settled: ["settled by the agent: another round · <b>The builder misread the check.</b>"] });
+    renderAt("/runs/p1/run-3");
+    const settled = await screen.findByRole("list", { name: "Loop stops an agent looked at" });
+    expect(settled.textContent).toBe("settled by the agent: another round · <b>The builder misread the check.</b>");
+  });
+
   it("shows what a run waiting for its author asked, and answers, triages again or cancels from there", async () => {
     server.runs = [runRow({ id: "run-3", issue: 13, state: "needs_info", waitingGate: null, reason: "triage needs more information" })];
     const detail = server.detail;

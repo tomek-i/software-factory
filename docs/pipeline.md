@@ -92,6 +92,7 @@ The issue writer runs only for `factory new`, and refine only for an issue triag
   - with `merge.open_feedback: fix`, open review threads and failed optional checks go back to the build too.
   The caps are in [Configuration: loops](configuration.md#loops).
 - **Stalls**: a loop that fails the same way twice in a row stops for you early, so a stuck builder doesn't use up the cap.
+- **The settler**: with `loops.settle: true`, an agent looks at a loop that stopped before you do. See [The settler](#the-settler).
 - **Budget**: with `budget.run_usd` or `budget.round_usd` set, a run that has spent that much stops for you before its next agent turn.
   See [Budget](#budget).
 - **Hard rules** (protected paths, new dependencies, secret and environment changes and more) always stop for you, whatever the gate.
@@ -102,10 +103,34 @@ The issue writer runs only for `factory new`, and refine only for an issue triag
 - **Evidence**: a state change needs proof.
   For example, reviews only start when the commit that passed the quality gate is the branch's current HEAD.
 
+### The settler
+
+- It is off by default; `loops.settle: true` turns it on ([Configuration: loops](configuration.md#loops)).
+- It is asked when a loop back to the build (failed checks, confirmed findings, the merge stage) reaches its cap or stalls.
+  The spec critic's cap always stops for you.
+- It gets one turn, has no shell and changes no code. It writes `round-N/settle.md` with one decision:
+  - `ANOTHER_ROUND`: one more build, past the cap, with its instructions for the builder;
+  - `SEND_BACK`: back to an earlier stage, usually `refine`, with its instructions;
+  - `ACCEPT`: go on with what is open;
+  - `HAND_TO_PERSON`: the run stops for you, with its reason added.
+- The engine checks the decision and applies it.
+- `ACCEPT` only covers failed checks that branch protection does not require, on the commit they failed on, with `merge.open_feedback: fix`.
+  - It is refused for a failed quality gate, a confirmed finding (always critical or major), a conflict, an open review thread or an open code scanning alert. The run then stops for you.
+  - What it accepted is listed in the PR under **Accepted as it stands**.
+- It gets at most 2 turns per loop in a run; the next stop there is yours.
+- The round it grants counts like any other, and the budget still applies.
+- It is not asked when you would decide anyway:
+  - the issue's author is not trusted;
+  - the change hit a [hard rule](#hard-rules) (unless the run is `--unsafe`);
+  - the stop is at a gate set to `human`: `review` for confirmed findings, `merge` for the merge stage.
+    The merge gate is `human` by default.
+- If it fails, hits the usage limit or writes nothing valid, the run stops for you as without it.
+- `factory show` and the run's page list what it decided, such as `settled by the agent: another round · <reason>`.
+
 ### Budget
 
 - Before an agent turn starts, the engine adds up what the run's agents have cost so far.
-  That is every turn: triage, refine, the spec critic, the builder (and its answers to review notes), the review lenses, the verifier, capture and the approver.
+  That is every turn: triage, refine, the spec critic, the builder (and its answers to review notes), the review lenses, the verifier, the settler, capture and the approver.
 - The review lenses start together, so they are checked once, before all of them.
 - A loop back to build (a failed gate, confirmed findings, a failed re-sync) is checked too, before the move.
   That move starts a new round, so the round that ends there is checked while it is still the current one.

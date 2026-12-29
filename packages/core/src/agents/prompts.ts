@@ -6,7 +6,7 @@ import type { ReviewLens } from "@factory/shared";
 import type { TrustedReader } from "../config/trusted.js";
 
 /** Roles that have a shipped prompt and permission profile so far. */
-export type PromptRole = "issue_writer" | "triage" | "refine" | "critic" | "builder" | "reviewer" | "verifier" | "approver" | "capture" | "learner";
+export type PromptRole = "issue_writer" | "triage" | "refine" | "critic" | "builder" | "reviewer" | "verifier" | "settler" | "approver" | "capture" | "learner";
 
 /** Set by the npm package's bundler (apps/cli/scripts/bundle.mjs); undefined everywhere else. */
 declare const __FACTORY_BUNDLE__: true | undefined;
@@ -145,6 +145,7 @@ export function permissionProfile(
   if (
     role === "reviewer" ||
     role === "verifier" ||
+    role === "settler" ||
     role === "approver" ||
     role === "refine" ||
     role === "critic" ||

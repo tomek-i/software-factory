@@ -16,10 +16,11 @@ type Counters = Pick<Run, "round" | "build_iterations" | "review_rounds" | "crit
 
 /**
  * One sentence on where the run is, for the loops that mean something to `turn`. Caps count total
- * attempts (`capProblem` in transitions.ts), so a counter of k is attempt k + 1 of at most the cap.
+ * attempts (`capProblem` in transitions.ts), so a counter of k is attempt k + 1 of at most the cap;
+ * the settler can grant a round past it.
  */
 export function roundLine(run: Counters, loops: Loops, turn: RunSoFarTurn): string | undefined {
-  const attempt = (again: number, max: number, what: string) => `${what} attempt ${again + 1} of at most ${max}`;
+  const attempt = (again: number, max: number, what: string) => `${what} attempt ${again + 1} of at most ${Math.max(max, again + 1)}`;
   const review = attempt(run.review_rounds, loops.max_review_rounds, "review");
   switch (turn) {
     case "refine":

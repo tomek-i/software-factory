@@ -145,6 +145,7 @@ export const SETTINGS: readonly Setting[] = [
   { path: "loops.max_build_iterations", section: "loops", label: "Build iterations", help: "Failed checks sending the build back.", kind: { type: "integer", min: 1 } },
   { path: "loops.max_review_rounds", section: "loops", label: "Review rounds", help: "Confirmed review findings sending the build back.", kind: { type: "integer", min: 1 } },
   { path: "loops.max_resyncs", section: "loops", label: "Re-syncs", help: "The merge stage sending the build back: conflicts, failed re-checks, open feedback with fix.", kind: { type: "integer", min: 1 } },
+  { path: "loops.settle", section: "loops", label: "Let an agent settle stops", help: "When failed checks, review findings or the merge stage have sent the build back too often, an agent decides whether one more round makes sense before the run stops for you. It gets at most 2 tries per loop.", kind: { type: "boolean" } },
   {
     path: "budget.run_usd",
     section: "budget",
