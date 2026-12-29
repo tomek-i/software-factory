@@ -55,6 +55,8 @@ function setup(prs: Record<number, Omit<PullRequestState, "number"> | Error>, re
       if (pr instanceof Error) throw pr;
       return { number, ...pr };
     },
+    blockedBy: () => new Map(),
+    completion: () => new Map(),
     issueState: (number) => {
       askedIssues.push(number);
       const issue = issues[number] ?? { state: "open", closedBy: [] };

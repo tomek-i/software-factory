@@ -1,5 +1,7 @@
 import { isTerminal } from "@factory/shared";
+import type { Blocker } from "../github/dependencies.js";
 import type { Issue, Store } from "../store/store.js";
+import { byStartOrder } from "./priority.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -45,11 +47,20 @@ export function waitingToStart(store: Store, projectId: string): Issue[] {
   return store
     .listIssues({ project_id: projectId, state: "open", queued: true })
     .filter((i) => !runs.some((r) => r.issue_number === i.number && (r.created_at >= i.queued_at! || !isTerminal(r.state))))
-    .sort((a, b) => (a.queued_at! < b.queued_at! ? -1 : a.queued_at! > b.queued_at! ? 1 : (a.queue_seq ?? 0) - (b.queue_seq ?? 0)));
+    .sort(byStartOrder);
+}
+
+/**
+ * Those of them nothing holds back but the limits. A blocker closed here since GitHub was last asked
+ * counts as gone: the scheduler asks again before it starts the issue.
+ */
+export function readyToStart(store: Store, projectId: string): Issue[] {
+  const open = (b: Blocker) => b.state === "dropped" || b.repo !== undefined || store.getIssue(projectId, b.number)?.state !== "closed";
+  return waitingToStart(store, projectId).filter((i) => !i.blockers.some(open));
 }
 
 /** The start limit when it is what keeps queued issues from starting, for a front end to say so. */
 export function heldStartLimit(store: Store, projectId: string, max: number, now: number): StartLimit | undefined {
   const limit = startLimit(store, projectId, max, now);
-  return atStartLimit(limit) && waitingToStart(store, projectId).length > 0 ? limit : undefined;
+  return atStartLimit(limit) && readyToStart(store, projectId).length > 0 ? limit : undefined;
 }

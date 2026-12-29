@@ -183,6 +183,8 @@ export function describeSchedulerEvent(event: SchedulerEvent, style: Style): str
       return prefix(event.project, event.issue)(`Skipped: ${event.reason}`);
     case "notice":
       return prefix(event.project, event.issue)(`Warning: ${event.message}`);
+    case "waiting":
+      return prefix(event.project, event.issue)(style.attention(`Not started: ${event.reason}`));
     case "error":
       return style.attention(`Error: ${event.message}. Trying again shortly.`);
     case "paused":

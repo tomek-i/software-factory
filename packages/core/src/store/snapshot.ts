@@ -11,6 +11,7 @@ import {
   type SnapshotLesson,
 } from "@factory/shared";
 import { ServiceError } from "../service/errors.js";
+import type { Priority } from "../scheduler/priority.js";
 import { FACTORY_CLAIM_PENDING, NEVER_SYNCED, type Project, type StoredLesson, type Store } from "./store.js";
 
 /**
@@ -76,7 +77,7 @@ export function exportSnapshot(store: Store, project: Project, options: { now?: 
       issues: (
         db
           .prepare(
-            `SELECT number, title, body, state, author, labels, label_colors, url, gh_updated_at, synced_at, queued_at, queue_seq, created_by_factory
+            `SELECT number, title, body, state, author, labels, label_colors, url, gh_updated_at, synced_at, queued_at, queue_seq, priority, created_by_factory
              FROM issues WHERE project_id = ? ORDER BY number`,
           )
           .all(project.id) as (Omit<SnapshotIssue, "labels" | "label_colors" | "created_by_factory"> & {
@@ -316,6 +317,7 @@ function mergeRuns(store: Store, project: Project, snapshot: Snapshot, report: I
  * The schema keeps no time for an unqueue, so the rule is:
  * - both sides queued: the later `queued_at` wins (queuing again after a run means "run it again");
  * - one side queued: the queued side wins, so an import never drops work from the queue;
+ * - a priority set by hand is kept, and one from the file fills in where none is set here;
  * - an issue closed here, or closed in the snapshot, is never queued by an import.
  * An imported issue keeps the snapshot's `queued_at`, so the scheduler (which orders by `queued_at`,
  * then `queue_seq`) takes it in turn by when it was queued, among the local ones. Keeping the time
@@ -327,8 +329,8 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
   const nextSeq = () =>
     (db.prepare("SELECT COALESCE(MAX(queue_seq), 0) + 1 AS seq FROM issues WHERE project_id = ?").get(project.id) as { seq: number }).seq;
   const insert = db.prepare(
-    `INSERT INTO issues (project_id, number, title, body, state, author, labels, url, gh_updated_at, synced_at, queued_at, queue_seq, created_by_factory)
-     VALUES (@project_id, @number, @title, @body, @state, @author, @labels, @url, @gh_updated_at, @synced_at, @queued_at, @queue_seq, @created_by_factory)`,
+    `INSERT INTO issues (project_id, number, title, body, state, author, labels, url, gh_updated_at, synced_at, queued_at, queue_seq, priority, created_by_factory)
+     VALUES (@project_id, @number, @title, @body, @state, @author, @labels, @url, @gh_updated_at, @synced_at, @queued_at, @queue_seq, @priority, @created_by_factory)`,
   );
   const queue = db.prepare("UPDATE issues SET queued_at = ?, queue_seq = ? WHERE project_id = ? AND number = ?");
   const claimFactory = db.prepare("UPDATE issues SET created_by_factory = ? WHERE project_id = ? AND number = ? AND created_by_factory = 0");
@@ -356,6 +358,7 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
         synced_at: NEVER_SYNCED,
         queued_at: queuedThere ? issue.queued_at : null,
         queue_seq: queuedThere ? nextSeq() : null,
+        priority: issue.priority,
         created_by_factory: issue.created_by_factory ? FACTORY_CLAIM_PENDING : 0,
       });
       report.issues.added.push(issue.number);
@@ -364,6 +367,8 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
     if (issue.created_by_factory && claimFactory.run(FACTORY_CLAIM_PENDING, project.id, issue.number).changes > 0) {
       report.issues.created_by_factory.push(issue.number);
     }
+    // Set by hand here wins; what the issue waits on isn't in the file, and is read from GitHub.
+    if (issue.priority !== null && local.priority === null) store.setPriority(project.id, issue.number, issue.priority as Priority);
     if (queuedThere && local.state === "open" && (local.queued_at === null || time(issue.queued_at) > time(local.queued_at))) {
       queue.run(issue.queued_at, nextSeq(), project.id, issue.number);
       report.issues.queued.push(issue.number);

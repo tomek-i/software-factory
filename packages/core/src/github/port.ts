@@ -26,6 +26,18 @@ export interface IssueState {
   closedBy: number[];
 }
 
+/** An issue or PR another issue depends on. */
+export interface LinkedIssue {
+  number: number;
+  /** `owner/name` when it is in another repository. */
+  repo?: string;
+  /**
+   * `done`: an issue closed as completed, or a merged PR. `dropped`: closed without its work being
+   * done (an issue closed as not planned or duplicate, a PR closed unmerged).
+   */
+  state: "open" | "done" | "dropped";
+}
+
 /** What the pipeline needs from GitHub. Faked in tests. */
 export interface GithubPort {
   commentOnIssue(issueNumber: number, body: string): void;
@@ -76,6 +88,13 @@ export interface GithubPort {
   createReview(number: number, review: PullRequestReview): void;
   pullRequestState(number: number): PullRequestState;
   issueState(number: number): IssueState;
+  /**
+   * Each issue's GitHub "blocked by" links. An issue that doesn't exist is left out, and a GitHub
+   * without issue dependencies (an older Enterprise Server) has no links.
+   */
+  blockedBy(numbers: number[]): Map<number, LinkedIssue[]>;
+  /** Whether each issue or PR is open, done or dropped; one that doesn't exist is left out. */
+  completion(numbers: number[]): Map<number, LinkedIssue["state"]>;
   /**
    * Close a PR without merging, with a comment saying why, and delete its branch. A human decision
    * only (`cancelRun` of a run whose issue was closed on GitHub).
@@ -253,6 +272,15 @@ export function factoryComment(runId: string, kind: string, body: string): strin
   return `<!-- factory:${runId}:${kind} -->\n${body.trim()}\n`;
 }
 
+/** An issue's `state` and `stateReason`, or a PR's `pr` state, as GraphQL names them. */
+function completionOf(item: { state?: unknown; stateReason?: unknown; pr?: unknown }): LinkedIssue["state"] {
+  const state = item.pr ?? item.state;
+  if (state === "OPEN") return "open";
+  if (state === "MERGED") return "done";
+  if (state !== "CLOSED") throw new GithubError(`gh api graphql returned an unexpected state: ${JSON.stringify(item).slice(0, 200)}`);
+  return item.pr !== undefined || item.stateReason === "NOT_PLANNED" || item.stateReason === "DUPLICATE" ? "dropped" : "done";
+}
+
 export function ghPort(project: Project, run: CommandRunner = runCommand): GithubPort & IssueWriterPort & AuditPort {
   const repo = project.github_repo;
   if (!repo) throw new GithubError(`project ${project.name} has no GitHub repository`);
@@ -283,6 +311,36 @@ export function ghPort(project: Project, run: CommandRunner = runCommand): Githu
     }
     if (typeof issue.id !== "string" || !issue.id) throw new GithubError(`gh issue view returned no id for #${number}`);
     return issue.id;
+  };
+  /**
+   * One GraphQL read of many numbers, `field` per number, in batches; a number GitHub doesn't know is
+   * left out. gh exits 1 for those though the rest of the answer is there, so the errors are read.
+   */
+  const readNumbers = (numbers: number[], field: (n: number) => string): Map<number, Record<string, unknown>> => {
+    const found = new Map<number, Record<string, unknown>>();
+    const [owner, name] = repo.split("/") as [string, string];
+    for (let i = 0; i < numbers.length; i += 50) {
+      const batch = numbers.slice(i, i + 50);
+      const query = `query($o:String!,$r:String!){repository(owner:$o,name:$r){${batch.map((n) => `n${n}:${field(n)}`).join(" ")}}}`;
+      const result = run("gh", ["api", "graphql", "-f", `query=${query}`, "-f", `o=${owner}`, "-f", `r=${name}`], { cwd: project.repo_path });
+      let answer: { data?: { repository?: Record<string, Record<string, unknown> | null> | null } | null; errors?: { type?: unknown; path?: unknown }[] };
+      try {
+        answer = JSON.parse(result.stdout) as typeof answer;
+      } catch {
+        throw new GithubError(`gh api graphql failed: ${result.stderr.trim() || result.stdout.slice(0, 200) || "unknown error"}`);
+      }
+      // Only a missing number is fine: any other error could hide a blocker.
+      const missing = (e: { type?: unknown; path?: unknown }) => e.type === "NOT_FOUND" && Array.isArray(e.path) && e.path.length === 2;
+      const repository = answer?.data?.repository;
+      if (!repository || (answer.errors ?? []).some((e) => !missing(e))) {
+        throw new GithubError(`gh api graphql failed: ${result.stderr.trim() || result.stdout.slice(0, 200)}`);
+      }
+      for (const n of batch) {
+        const value = repository[`n${n}`];
+        if (value) found.set(n, value);
+      }
+    }
+    return found;
   };
   /** `gh pr checks` with `flags`, read field by field; `description` becomes the check's summary. */
   const prChecks = (number: number, flags: string[]): PullRequestCheck[] => {
@@ -500,6 +558,34 @@ export function ghPort(project: Project, run: CommandRunner = runCommand): Githu
       const closedBy = refs.flatMap((r) => (typeof r?.number === "number" ? [r.number] : []));
       const reason = state === "closed" && typeof issue.stateReason === "string" && issue.stateReason ? issue.stateReason.toLowerCase() : undefined;
       return { number, state, ...(reason ? { reason } : {}), closedBy };
+    },
+    blockedBy(numbers) {
+      let answers: Map<number, Record<string, unknown>>;
+      try {
+        answers = readNumbers(numbers, (n) => `issue(number:${n}){blockedBy(first:50){nodes{number state stateReason repository{nameWithOwner}}}}`);
+      } catch (err) {
+        if (/Field 'blockedBy' doesn't exist/i.test((err as Error).message)) return new Map();
+        throw err;
+      }
+      return new Map(
+        [...answers].map(([n, issue]) => {
+          const nodes = (issue.blockedBy as { nodes?: unknown } | undefined)?.nodes;
+          if (!Array.isArray(nodes)) throw new GithubError(`gh api graphql returned no blockers for issue #${n}`);
+          return [
+            n,
+            nodes.map((node: { number?: unknown; state?: unknown; stateReason?: unknown; repository?: { nameWithOwner?: unknown } } | null): LinkedIssue => {
+              if (typeof node?.number !== "number") throw new GithubError(`gh api graphql returned an unexpected blocker of issue #${n}`);
+              const from = node.repository?.nameWithOwner;
+              const elsewhere = typeof from === "string" && from.toLowerCase() !== repo.toLowerCase();
+              return { number: node.number, ...(elsewhere ? { repo: from } : {}), state: completionOf(node) };
+            }),
+          ];
+        }),
+      );
+    },
+    completion(numbers) {
+      const answers = readNumbers(numbers, (n) => `issueOrPullRequest(number:${n}){... on Issue{state stateReason} ... on PullRequest{pr:state}}`);
+      return new Map([...answers].map(([n, item]) => [n, completionOf(item)]));
     },
     closePullRequest(number, comment) {
       gh(["pr", "close", String(number), "-R", repo, "--comment", comment, "--delete-branch"]);

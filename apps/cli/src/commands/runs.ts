@@ -38,6 +38,7 @@ import { CliError, withProject, withProjectAsync } from "../context.js";
 import { plain, type Style } from "../style.js";
 import { UNTRUSTED_NOTE } from "./issues.js";
 import { lessonsNote } from "./lessons.js";
+import { queueLine } from "./queue-notes.js";
 import { startLimitLine } from "./start-limit.js";
 
 export interface RunDeps {
@@ -315,7 +316,7 @@ export function runStatus(cwd: string, options: { all?: boolean } = {}, deps: Pi
       const lessons = lessonsNote(store, project);
       // Said here because a queue held by the start limit otherwise looks like a factory that stopped.
       const held = heldStartLimit(store, project.id, config.github.max_starts_per_day, Date.now());
-      const footer = [held && startLimitLine(held), lessons].filter(Boolean).map((note) => `\n\n${style.attention(note!)}`).join("");
+      const footer = [queueLine(store, project.id), held && startLimitLine(held), lessons].filter(Boolean).map((note) => `\n\n${style.attention(note!)}`).join("");
       const runs = store.listRuns({ project_id: project.id }).filter((r) => options.all || !isTerminal(r.state));
       if (runs.length === 0) return notes + (options.all ? "No runs yet." : `No active runs. ${style.hint("`factory status --all` shows finished ones.")}`) + footer;
       const header = ["RUN", "ISSUE", "STATE", "ROUND", "COST", "WAITING"];

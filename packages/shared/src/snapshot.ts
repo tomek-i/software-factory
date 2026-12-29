@@ -57,6 +57,8 @@ export const snapshotIssueSchema = z.object({
   synced_at: timestamp,
   queued_at: timestamp.nullable(),
   queue_seq: int.nullable(),
+  /** Set by hand (0 to 3). Files from older factories have none. */
+  priority: int.min(0).max(3).nullable().default(null),
   created_by_factory: z.boolean(),
 });
 

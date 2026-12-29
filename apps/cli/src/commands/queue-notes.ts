@@ -1,0 +1,21 @@
+import { blockersText, priorityOf, waitingToStart, type Issue, type Store } from "@factory/core";
+
+/** An issue's priority and, while it waits to start, what it waits on: "p1, waiting on #246". */
+function noteOf(issue: Issue, waits: boolean): string {
+  const priority = priorityOf(issue);
+  return [priority === undefined ? "" : `p${priority}`, waits ? (blockersText(issue.blockers) ?? "") : ""].filter(Boolean).join(", ");
+}
+
+/** The notes to print beside issues, by number; those with nothing to say are left out. */
+export function queueNotes(store: Store, projectId: string, issues: Issue[]): Map<number, string> {
+  const waiting = new Set(waitingToStart(store, projectId).map((i) => i.number));
+  return new Map(issues.map((i) => [i.number, noteOf(i, waiting.has(i.number))] as const).filter(([, note]) => note));
+}
+
+/** The queue in the order it starts, when a priority or a blocker decides it: "Queued: #12 (p0), #15 (waiting on #246)". */
+export function queueLine(store: Store, projectId: string): string | undefined {
+  const waiting = waitingToStart(store, projectId);
+  const notes = queueNotes(store, projectId, waiting);
+  if (notes.size === 0) return undefined;
+  return `Queued: ${waiting.map((i) => `#${i.number}${notes.has(i.number) ? ` (${notes.get(i.number)})` : ""}`).join(", ")}`;
+}

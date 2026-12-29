@@ -73,6 +73,8 @@ export const github: GithubPort = {
     prStates.set(number, { number, state: "merged", draft: false, head, mergeCommit: "e".repeat(40) });
   },
   pullRequestState: (number) => prStates.get(number) ?? { number, state: "open", draft: true, head: "" },
+  blockedBy: () => new Map(),
+  completion: () => new Map(),
   issueState: (number) => issueStates.get(number) ?? { number, state: "open", closedBy: [] },
   closePullRequest: (number, comment) => {
     closedPrs.push({ number, comment });

@@ -125,10 +125,12 @@ Work is picked **locally**, never from GitHub labels, so nobody on GitHub can fe
 factory sync               # pull open issues from GitHub; also finishes and cleans up runs whose PR or issue was closed there
 factory issues             # list them (Q marks queued ones); -q/--queued, -a/--all
 factory queue 12 15 18     # queue issues for the factory (fetches ones not synced yet)
+factory queue 12 -p p0     # start it before the others; p0 to p3, or `label` to go by its labels again
 factory unqueue 15         # take one back out
 ```
 
 Issues closed on GitHub drop out of the queue on the next sync.
+What starts first, and what keeps an issue waiting: [Priority and dependencies](runs.md#priority-and-dependencies).
 Whose issues the factory treats as the spec: [Trust](trust.md).
 
 ## Run an issue
@@ -213,7 +215,7 @@ factory unpause <run>      # let the worker continue a paused run from where it 
 - `factory stop` stops every running worker, whichever projects it works on.
 - `factory pause` stops a single run instead; `factory run <issue>` also continues a paused run, in this terminal.
   What is kept and what the worker does with it: [Pausing a run](runs.md#pausing-a-run).
-- The worker continues stopped runs first, then starts queued issues in queue order.
+- The worker continues stopped runs first, then starts queued issues by priority and in queue order.
 - It keeps to `concurrency.max_runs`, `--max-runs` and `github.max_starts_per_day`, and pauses on the usage limit.
 - Every `github.poll_interval_sec` it syncs the issues and finishes runs whose PR or issue was closed on GitHub.
 - A run waiting for answers goes back to triage once the issue's author, or a trusted author, answers in a comment.

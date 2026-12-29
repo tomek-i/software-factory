@@ -36,6 +36,12 @@ import {
   unpauseRun,
   waitingOn,
   waitingToStart,
+  readyToStart,
+  refreshBlockers,
+  blockersText,
+  labelPriority,
+  priorityOf,
+  type Priority,
   type CodeScanningAlert,
   type CommandRunner,
   type GithubPort,
@@ -370,11 +376,13 @@ export function createServer(options: ServerOptions): FastifyInstance {
     const { store, project, config } = ctx;
     const runs = store.listRuns({ project_id: project.id });
     // Numbered in the order new runs start, as the scheduler picks them.
-    const queue = waitingToStart(store, project.id).map((i) => i.number);
+    const queue = readyToStart(store, project.id).map((i) => i.number);
+    const waiting = new Set(waitingToStart(store, project.id).map((i) => i.number));
     const issues = store.listIssues({ project_id: project.id, state: "open" }).map((issue) => {
       // Newest first, so the first is the latest.
       const latest = runs.find((r) => r.issue_number === issue.number);
       const position = queue.indexOf(issue.number);
+      const waitingOn = waiting.has(issue.number) ? blockersText(issue.blockers) : undefined;
       return {
         number: issue.number,
         title: issue.title,
@@ -384,6 +392,11 @@ export function createServer(options: ServerOptions): FastifyInstance {
         labels: issue.labels.map((name) => ({ name, color: Object.hasOwn(issue.label_colors, name) ? issue.label_colors[name]! : null })),
         queued: issue.queued_at !== null,
         position: position === -1 ? null : position + 1,
+        priority: priorityOf(issue) ?? null,
+        // What it goes back to once a priority set by hand is taken off.
+        labelPriority: labelPriority(issue.labels) ?? null,
+        priorityByHand: issue.priority !== null,
+        ...(waitingOn && position === -1 ? { waitingOn } : {}),
         trusted: isTrustedIssue(config, issue),
         run: latest ? { id: latest.id, state: latest.state, waitingGate: latest.waiting_gate } : null,
       };
@@ -398,6 +411,12 @@ export function createServer(options: ServerOptions): FastifyInstance {
     const { store, project, config } = ctx;
     const result = syncIssues(store, project, options.run);
     const lines = reportLines(reconcileAndSweep(store, project, config, { run: options.run, github: options.github?.(project) }));
+    const waiting = waitingToStart(store, project.id).map((i) => i.number);
+    try {
+      if (waiting.length) refreshBlockers(store, project, waiting, options.github?.(project) ?? ghPort(project, options.run));
+    } catch (err) {
+      lines.push(`warning: could not read what the queued issues depend on: ${(err as Error).message.split("\n")[0]}`);
+    }
     changed(req.params.key);
     return { ...result, queued: store.listIssues({ project_id: project.id, queued: true }).length, lines };
   });
@@ -416,6 +435,17 @@ export function createServer(options: ServerOptions): FastifyInstance {
     store.setQueued(project.id, n, false);
     changed(req.params.key);
     return { number: n, queued: false };
+  });
+
+  app.post<{ Params: { key: string; n: string }; Body: unknown }>("/api/projects/:key/issues/:n/priority", async (req) => {
+    const { store, project } = projects.byKey(req.params.key);
+    const n = issueNumber(req.params.n);
+    const priority = (req.body as { priority?: unknown } | null)?.priority;
+    if (priority !== null && ![0, 1, 2, 3].includes(priority as number)) throw new BadRequest("priority must be 0 to 3, or null to go by the issue's labels.");
+    if (!store.getIssue(project.id, n)) throw new NotFoundError(`No issue #${n} in ${project.name}.`);
+    store.setPriority(project.id, n, priority as Priority | null);
+    changed(req.params.key);
+    return { number: n, priority };
   });
 
   app.get<{ Querystring: { view?: string; project?: string } }>("/api/runs", async (req) => {

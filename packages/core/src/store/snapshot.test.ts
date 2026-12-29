@@ -194,6 +194,28 @@ describe("importSnapshot", () => {
     expect(b.store.listAgentRuns(a.done.id)).toEqual([expect.objectContaining({ id: a.agent.id, cost_usd: 1.25, cache_read_tokens: null, turns: null, context_peak_tokens: null })]);
   });
 
+  it("carries priorities set by hand, keeps the ones set here, and accepts a file without any but not an invalid one", () => {
+    const a = laptop();
+    a.store.setPriority(a.project.id, 2, 1);
+    a.store.setPriority(a.project.id, 3, 0);
+    const file = () => carry(exportSnapshot(a.store, a.project, { now: NOW }).snapshot) as { issues: Record<string, unknown>[] };
+    const b = machine("/home/repo");
+    b.store.upsertIssue(b.project.id, issue(2));
+    b.store.upsertIssue(b.project.id, issue(3));
+    b.store.setPriority(b.project.id, 3, 3);
+    importSnapshot(b.store, b.project, file());
+    expect([2, 3, 4].map((n) => b.store.getIssue(b.project.id, n)!.priority)).toEqual([1, 3, null]);
+
+    const old = file();
+    for (const i of old.issues) delete i.priority;
+    const c = machine("/old/repo");
+    importSnapshot(c.store, c.project, old);
+    expect(c.store.getIssue(c.project.id, 3)!.priority).toBeNull();
+    const crafted = file();
+    crafted.issues[0]!.priority = 7;
+    expect(() => importSnapshot(c.store, c.project, crafted)).toThrow(/priority/);
+  });
+
   it("never writes the file's label colors, and accepts a file without any but not an invalid one", () => {
     const a = laptop();
     const file = () => carry(exportSnapshot(a.store, a.project, { now: NOW }).snapshot) as { issues: Record<string, unknown>[] };

@@ -20,6 +20,12 @@ export interface BacklogIssue {
   labels: { name: string; color: string | null }[];
   queued: boolean;
   position: number | null;
+  /** 0 (first) to 3: set by hand, else from its labels. */
+  priority: number | null;
+  labelPriority: number | null;
+  priorityByHand: boolean;
+  /** Why it doesn't start yet, e.g. "waiting on #246". */
+  waitingOn?: string;
   trusted: boolean;
   run: { id: string; state: RunState; waitingGate: Gate | null } | null;
 }
@@ -330,6 +336,7 @@ export type ServerEvent =
   | { type: "failed"; project: string; issue: number; error: string }
   | { type: "skipped"; project: string; issue?: number; reason: string }
   | { type: "notice"; project: string; issue: number; message: string }
+  | { type: "waiting"; project: string; issue: number; reason: string }
   | { type: "error"; message: string }
   | { type: "paused"; until: string }
   | { type: "resumed" }
@@ -433,6 +440,7 @@ export const api = {
   backlog: (project: string) => request<Backlog>("GET", `${projectPath(project)}/issues`),
   sync: (project: string) => request<SyncResult>("POST", `${projectPath(project)}/sync`),
   queue: (project: string, issue: number, queued: boolean) => request<object>("POST", `${projectPath(project)}/issues/${issue}/${queued ? "queue" : "unqueue"}`),
+  setPriority: (project: string, issue: number, priority: number | null) => request<object>("POST", `${projectPath(project)}/issues/${issue}/priority`, { priority }),
   approve: (run: RunRow, message?: string, raise?: { budget?: number; roundBudget?: number }) =>
     request<{ continuation: Continuation }>("POST", runPath(run, "approve"), { ...shown(run), message, ...raise }),
   reject: (run: RunRow, message: string) => request<object>("POST", runPath(run, "reject"), { ...shown(run), message }),

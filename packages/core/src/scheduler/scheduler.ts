@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { isTerminal, isTrustedAuthor, STAGES, type FactoryConfig, type RunState } from "@factory/shared";
+import { isTrustedAuthor, STAGES, type FactoryConfig, type RunState } from "@factory/shared";
 import { FactoryEvents, type FactoryEvent } from "../events.js";
+import { blockersText, refreshBlockers } from "../github/dependencies.js";
 import { fetchIssue, syncIssues, type SyncResult } from "../github/issues.js";
 import { FACTORY_MARKER_PREFIX, ghPort, type GithubPort, type IssueComment } from "../github/port.js";
 import type { DriveOutcome } from "../pipeline/driver.js";
@@ -12,9 +13,10 @@ import { auditProject } from "../service/audit.js";
 import { openRegisteredProject, type ProjectContext } from "../service/project.js";
 import { reconcileAndSweep, reportLines } from "../service/reconcile.js";
 import { answerRun, driveIssue, trustedConfig, type DriveDeps, type Driven, type DriveOptions } from "../service/runs.js";
-import type { Project, Run } from "../store/store.js";
+import type { Issue, Project, Run } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
-import { atStartLimit, startLimit, waitingToStart, type StartLimit } from "./start-limit.js";
+import { byStartOrder } from "./priority.js";
+import { atStartLimit, readyToStart, startLimit, waitingToStart, type StartLimit } from "./start-limit.js";
 import { readStopRequest, type StopRequest } from "./stop.js";
 
 /**
@@ -53,6 +55,8 @@ export type SchedulerEvent =
   /** Something the scheduler could not use: a project that doesn't open, an issue it couldn't fetch. */
   | { type: "skipped"; project: string; issue?: number; reason: string }
   | { type: "notice"; project: string; issue: number; message: string }
+  /** A queued issue is held back by what it depends on; said once, and again when that changes. */
+  | { type: "waiting"; project: string; issue: number; reason: string }
   /** A tick went wrong (the project list or a database could not be read); the next one tries again. */
   | { type: "error"; message: string }
   | { type: "paused"; until: string }
@@ -148,6 +152,8 @@ interface Opened {
   pollAt?: number;
   /** Why its last sync failed, so the same failure is said once, not every interval. */
   syncError?: string;
+  /** Why reading what its queued issues depend on last failed, so it is said once. */
+  blockersError?: string;
   /** The warnings of its last reconcile, so one that persists is said once. */
   syncWarnings?: Set<string>;
 }
@@ -190,6 +196,8 @@ export class Scheduler {
   private readonly auditFailed = new Map<string, { project: string; error: string }>();
   /** Why checking a waiting run's issue for answers last failed, by project and issue, so it is said once. */
   private readonly answerErrors = new Map<string, string>();
+  /** What each queued issue was last said to wait on, by project and issue. */
+  private readonly saidWaiting = new Map<string, string>();
   private pausedUntil?: number;
   private stopping?: "drain" | "now";
   private wake?: () => void;
@@ -352,6 +360,7 @@ export class Scheduler {
       return;
     }
     project.syncError = undefined;
+    this.refreshQueue(project);
     const added = [...openNumbers()].filter((n) => !before.has(n)).length;
     // The working-copy config, as `factory sync` and `factory status` use it.
     const reconcile =
@@ -365,6 +374,40 @@ export class Scheduler {
     project.syncWarnings = warnings;
     const retriaged = this.answeredRuns(project, config);
     this.emit({ type: "synced", project: row.name, open: synced.open, added, closed: synced.closed, reconciled, retriaged });
+  }
+
+  /** Read again what the project's queued issues wait on, so one whose blocker is done starts. */
+  private refreshQueue(project: Opened): void {
+    const { store, project: row } = project.ctx;
+    const waiting = waitingToStart(store, row.id).map((i) => i.number);
+    try {
+      if (waiting.length) refreshBlockers(store, row, waiting, this.port(project));
+      project.blockersError = undefined;
+    } catch (err) {
+      // Not a failed sync: the issues are current, and each is asked about again before it starts.
+      const reason = `could not read what its queued issues depend on: ${(err as Error).message.split("\n")[0]}`;
+      if (project.blockersError !== reason) this.emit({ type: "skipped", project: row.name, reason });
+      project.blockersError = reason;
+    }
+    this.sayWaiting(project);
+  }
+
+  private sayWaiting(project: Opened): void {
+    const { store, project: row } = project.ctx;
+    for (const issue of store.listIssues({ project_id: row.id })) {
+      const key = keyOf(project, issue.number);
+      const reason = issue.state === "open" && issue.queued_at ? blockersText(issue.blockers) : undefined;
+      if (reason === undefined) this.saidWaiting.delete(key);
+      else if (this.saidWaiting.get(key) !== reason) {
+        this.saidWaiting.set(key, reason);
+        this.emit({ type: "waiting", project: row.name, issue: issue.number, reason });
+      }
+    }
+  }
+
+  private port(project: Opened): GithubPort {
+    const row = project.ctx.project;
+    return this.options.github?.(row) ?? ghPort(row, this.options.run);
   }
 
   private syncFailed(project: Opened, err: unknown): void {
@@ -395,7 +438,7 @@ export class Scheduler {
       if (Number.isNaN(askedAt)) continue;
       const key = keyOf(project, run.issue_number);
       try {
-        github ??= this.options.github?.(row) ?? ghPort(row, this.options.run);
+        github ??= this.port(project);
         const comments = github.issueComments(run.issue_number);
         const since = questionsPostedAt(comments, run.id, askedAt);
         const answers = comments.filter(
@@ -592,23 +635,18 @@ export class Scheduler {
   }
 
   /**
-   * Queued issues with no run since they were queued, in queue order. A run that failed, was
-   * rejected or cancelled leaves its issue queued: starting it again would repeat it forever.
+   * Queued issues with no run since they were queued and nothing they wait on, by priority and then in
+   * queue order. A run that failed, was rejected or cancelled leaves its issue queued: starting it
+   * again would repeat it forever.
    */
   private newStarts(projects: Opened[], now: number): Candidate[] {
-    const found: { candidate: Candidate; queuedAt: string; seq: number }[] = [];
+    const found: { candidate: Candidate; issue: Issue }[] = [];
     for (const project of projects) {
-      const { store, project: row } = project.ctx;
-      const runs = store.listRuns({ project_id: row.id });
-      for (const issue of store.listIssues({ project_id: row.id, state: "open", queued: true })) {
-        if (!issue.queued_at || this.cooling(project, issue.number, now)) continue;
-        const own = runs.filter((r) => r.issue_number === issue.number);
-        // A run still going or waiting belongs to recovery or to a human, whenever it was created.
-        if (own.some((r) => r.created_at >= issue.queued_at! || !isTerminal(r.state))) continue;
-        found.push({ candidate: { project, issue: issue.number }, queuedAt: issue.queued_at, seq: issue.queue_seq ?? 0 });
+      for (const issue of readyToStart(project.ctx.store, project.ctx.project.id)) {
+        if (!this.cooling(project, issue.number, now)) found.push({ candidate: { project, issue: issue.number }, issue });
       }
     }
-    return found.sort((a, b) => compare(a.queuedAt, b.queuedAt) || a.seq - b.seq).map((f) => f.candidate);
+    return found.sort((a, b) => byStartOrder(a.issue, b.issue)).map((f) => f.candidate);
   }
 
   /**
@@ -620,7 +658,7 @@ export class Scheduler {
     for (const [key, held] of this.limited) {
       const project = projects.find((p) => p.entry.path === key);
       const config = project && this.config(project, now);
-      if (!project || !config || waitingToStart(project.ctx.store, project.ctx.project.id).length === 0) {
+      if (!project || !config || readyToStart(project.ctx.store, project.ctx.project.id).length === 0) {
         this.limited.delete(key);
         continue;
       }
@@ -660,13 +698,18 @@ export class Scheduler {
     // The local copy may be stale: work on an issue closed on GitHub since the last sync must stop.
     try {
       (this.options.fetchIssue ?? ((ctx, n) => fetchIssue(ctx.store, ctx.project, n, this.options.run)))(candidate.project.ctx, candidate.issue);
+      // Queued or edited since the last sync, or a blocker reopened. A run going on is past waiting.
+      if (!candidate.runId) refreshBlockers(store, row, [candidate.issue], this.port(candidate.project));
     } catch (err) {
       this.coolDown(candidate.project, candidate.issue, now);
       this.emit({ type: "skipped", project: row.name, issue: candidate.issue, reason: `could not fetch it: ${(err as Error).message.split("\n")[0]}` });
       return false;
     }
     const issue = store.getIssue(row.id, candidate.issue);
-    return issue?.state === "open" && issue.queued_at !== null;
+    if (issue?.state !== "open" || issue.queued_at === null) return false;
+    if (candidate.runId || issue.blockers.length === 0) return true;
+    this.sayWaiting(candidate.project);
+    return false;
   }
 
   /** Runs in the project this worker drives, plus those other processes hold a live lease on. */

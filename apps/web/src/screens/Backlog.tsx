@@ -33,6 +33,40 @@ function QueueButton({ project, issue }: { project: string; issue: BacklogIssue 
   );
 }
 
+const PRIORITIES = [0, 1, 2, 3];
+
+/** Sets the issue's priority by hand; the first choice goes by its labels. */
+function PrioritySelect({ project, issue }: { project: string; issue: BacklogIssue }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (priority: number | null) => api.setPriority(project, issue.number, priority),
+    onSettled: () => queryClient.invalidateQueries(),
+  });
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Select
+        aria-label={`Priority of #${issue.number}`}
+        className="h-8 text-xs"
+        disabled={save.isPending}
+        value={issue.priorityByHand ? String(issue.priority) : ""}
+        onChange={(e) => save.mutate(e.target.value === "" ? null : Number(e.target.value))}
+      >
+        <option value="">{issue.labelPriority === null ? "no priority" : `p${issue.labelPriority} (label)`}</option>
+        {PRIORITIES.map((p) => (
+          <option key={p} value={p}>
+            p{p}
+          </option>
+        ))}
+      </Select>
+      {save.error && (
+        <span className="text-xs text-destructive" role="alert">
+          {save.error.message}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** The distinct labels across the issues, sorted alphabetically regardless of case. */
 export function distinctLabels(issues: BacklogIssue[]): string[] {
   return [...new Set(issues.flatMap((issue) => issue.labels.map((l) => l.name)))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
@@ -51,6 +85,7 @@ export function BacklogTable({ project, issues, label }: { project: string; issu
             <TableHead>Author</TableHead>
             <TableHead>Labels</TableHead>
             <TableHead>Latest run</TableHead>
+            <TableHead>Priority</TableHead>
             <TableHead className="text-right">Queue</TableHead>
           </TableRow>
         </TableHeader>
@@ -93,7 +128,11 @@ export function BacklogTable({ project, issues, label }: { project: string; issu
               </TableCell>
               <TableCell>{issue.run ? <StateBadge state={issue.run.state} /> : <span className="text-xs text-muted-foreground">none</span>}</TableCell>
               <TableCell>
+                <PrioritySelect project={project} issue={issue} />
+              </TableCell>
+              <TableCell>
                 <div className="flex items-center justify-end gap-2">
+                  {issue.waitingOn && <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300">{issue.waitingOn}</Badge>}
                   {issue.position !== null && (
                     <span className="font-mono text-xs text-muted-foreground" title="Place in the queue">
                       Q{issue.position}
