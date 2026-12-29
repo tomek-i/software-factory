@@ -30,6 +30,7 @@ export * from "./machine.js";
 export * from "./github/port.js";
 export * from "./pipeline/driver.js";
 export { budgetLimits, budgetReason, reachedLimits, roundStarts, runSpend, spendOf, type BudgetLimit, type BudgetLimits, type BudgetReached, type Spend } from "./pipeline/budget.js";
+export { mergeOrder, mergeSlotDir, mergeSlotWaitOf, takeMergeSlot, type MergeSlot, type MergeSlotOptions, type MergeSlotWait } from "./pipeline/merge-slot.js";
 export * from "./pipeline/reconcile.js";
 export * from "./pipeline/cleanup.js";
 export * from "./github/media.js";

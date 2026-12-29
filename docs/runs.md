@@ -50,6 +50,26 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
   - A run waiting for its checks, or running them, still takes one of its project's run slots, so it can keep another run's agents from starting.
   - Starting the app for screenshots and videos (see [Capture](capture.md)) doesn't take a check slot.
 
+## Merging one at a time
+
+- Runs of the same project merge one at a time; runs of different projects don't wait for each other.
+- A run takes its project's turn before it merges the default branch into its branch.
+  It keeps the turn until it has merged, went back to the builder, stopped for you, or was cancelled or paused.
+- So the next run's re-sync always includes what the one before it merged.
+- The run that reached the merge stage first goes first.
+  One you approve at the merge gate counts from your approval.
+- A run waiting at the merge gate for you doesn't hold the turn.
+- A run waiting for its turn says "waiting to merge after #12", naming the issue right before it.
+  It shows in `factory status`, `factory show`, `factory run`'s output and the web app's Runs and run detail.
+- This holds for every factory process on the machine (`factory serve`, `factory work` and `factory run`), and for two clones of one GitHub repository.
+  Two machines working on one repo don't see each other's turns.
+- The turn is a file in `merge-slots/` in the factory's data folder (see [Stopping](#stopping)).
+  A run whose process was killed frees it as soon as the next run looks, or 15 minutes later at most when Windows gave its process id to another program; no cleanup by hand is needed.
+- A run that lost its turn while it worked (the machine slept, say) does not merge: it waits for its turn and re-syncs again.
+- A PR you merge on GitHub yourself does not wait for the turn.
+  Let branch protection require up-to-date branches to have that caught too.
+- Not done yet: a run waiting for its turn still takes one of its project's run slots.
+
 ## Working through the queue
 
 `factory work` (and `factory serve`, which runs the same worker) keeps going until you stop it.

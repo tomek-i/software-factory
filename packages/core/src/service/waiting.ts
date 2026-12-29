@@ -3,6 +3,7 @@ import { isTerminal } from "@factory/shared";
 import { checkSlotWaitOf } from "../gate/slots.js";
 import type { BudgetLimit } from "../pipeline/budget.js";
 import { feedbackDataOf, feedbackFile, oneLine } from "../pipeline/feedback.js";
+import { mergeSlotDir, mergeSlotWaitOf, type MergeSlotWait } from "../pipeline/merge-slot.js";
 import { bullets, readValid, runDirOf, section } from "../pipeline/shared.js";
 import type { Project, Run, RunEvent, Store } from "../store/store.js";
 
@@ -47,6 +48,8 @@ export interface Waiting {
   issueClosed?: { pr: number };
   /** At the quality gate (or the merge stage's re-run of it), every check slot on the machine is taken. */
   checkSlot?: { since: string };
+  /** In the merge stage, another run of the project merges first: the issue right before it in the order. */
+  mergeSlot?: MergeSlotWait;
 }
 
 /** The move that parked the run for a human: the last one into needs_human. */
@@ -60,7 +63,7 @@ export function parkingEvent(events: RunEvent[]): RunEvent | undefined {
 
 /**
  * What a run waiting for a human is stuck on; for a run that is not waiting, only whether its issue
- * was closed and whether it waits for a check slot.
+ * was closed and whether it waits for a check slot or for its turn to merge.
  */
 export function waitingOn(store: Store, project: Project, run: Run): Waiting {
   const issueClosed =
@@ -71,7 +74,8 @@ export function waitingOn(store: Store, project: Project, run: Run): Waiting {
   if (run.state !== "needs_human") {
     // Read from the run folder: the run may be driven by another process, such as a child of `factory serve`.
     const checkSlot = run.state === "gate" || run.state === "merge" ? checkSlotWaitOf(runDirOf(project.repo_path, run.id)) : undefined;
-    return { ...issueClosed, ...(checkSlot ? { checkSlot } : {}) };
+    const mergeSlot = run.state === "merge" ? mergeSlotWaitOf(mergeSlotDir(project), run.id) : undefined;
+    return { ...issueClosed, ...(checkSlot ? { checkSlot } : {}), ...(mergeSlot ? { mergeSlot } : {}) };
   }
   const parked = parkingEvent(store.listEvents(run.id));
   if (!parked) return issueClosed;
@@ -164,4 +168,9 @@ function failedChecksOf(body: string): FailureItem[] {
     const colon = line.indexOf(": ");
     return [colon > 0 ? { name: line.slice(0, colon), summary: line.slice(colon + 2) } : { name: line }];
   });
+}
+
+/** "waiting to merge after #12". */
+export function mergeSlotText(wait: MergeSlotWait): string {
+  return wait.after === undefined ? "waiting to merge" : `waiting to merge after #${wait.after}`;
 }

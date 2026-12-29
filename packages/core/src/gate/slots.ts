@@ -44,7 +44,12 @@ export interface CheckSlot {
   file: string;
   /** Whether it had to wait for it. */
   waited: boolean;
-  /** Gives the slot back; safe to call more than once. */
+  /**
+   * Whether it is still ours: another process takes a slot whose lease ran out, which happens to a
+   * live holder that could not renew it (the machine slept, a command blocked the process).
+   */
+  isHeld(): boolean;
+  /** Gives the slot back; safe to call more than once, and never throws. */
   release(): void;
 }
 
@@ -53,7 +58,7 @@ export interface CheckSlot {
 export const CHECK_SLOT_LEASE_MS = 60_000;
 const POLL_MS = 1_000;
 // Windows refuses a file for a moment while it is deleted or scanned; far longer is a permission problem.
-const BUSY_LIMIT_MS = 30_000;
+export const BUSY_LIMIT_MS = 30_000;
 // Windows reports a file that is being deleted or scanned as EPERM/EACCES/EBUSY for a moment.
 const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
 
@@ -99,7 +104,7 @@ export async function takeCheckSlot(options: CheckSlotOptions = {}): Promise<Che
 }
 
 /** "taken", "held" by someone else, or the error code of a file that could not be created just now. */
-function tryTake(file: string, content: string, leaseMs: number): string {
+export function tryTake(file: string, content: string, leaseMs: number): string {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       writeFileSync(file, content, { flag: "wx" });
@@ -152,7 +157,8 @@ function tokenOf(file: string): string | undefined {
   }
 }
 
-function held(file: string, token: string, leaseMs: number, waited: boolean): CheckSlot {
+/** Renews the lease until it is released. Also holds a project's merge slot (`pipeline/merge-slot.ts`), as `tryTake` takes it. */
+export function held(file: string, token: string, leaseMs: number, waited: boolean): CheckSlot {
   const renew = setInterval(
     () => {
       // Only our own slot: one taken over after a stall belongs to someone else now.
@@ -171,13 +177,32 @@ function held(file: string, token: string, leaseMs: number, waited: boolean): Ch
   return {
     file,
     waited,
+    isHeld: () => !released && tokenOf(file) === token,
     release() {
       if (released) return;
       released = true;
       clearInterval(renew);
-      if (tokenOf(file) === token) rmSync(file, { force: true });
+      removeOwn(file, token, RELEASE_TRIES);
     },
   };
+}
+
+const RELEASE_TRIES = 50;
+const RELEASE_RETRY_MS = 200;
+
+/**
+ * Windows can refuse the file for a moment while it is scanned. Left there, it would keep everyone
+ * waiting until the lease runs out, so it is tried again for a while; the work itself is done, so
+ * failing is no reason to fail the run.
+ */
+function removeOwn(file: string, token: string, tries: number): void {
+  try {
+    if ((JSON.parse(readFileSync(file, "utf8")) as { token?: string }).token === token) rmSync(file, { force: true });
+  } catch (err) {
+    // Gone, or another process is writing its own: not ours any more.
+    if (!BUSY.has((err as NodeJS.ErrnoException).code ?? "") || tries <= 1) return;
+    setTimeout(() => removeOwn(file, token, tries - 1), RELEASE_RETRY_MS).unref();
+  }
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {

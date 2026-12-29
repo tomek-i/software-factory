@@ -16,6 +16,15 @@ export function CheckSlotBadge({ since }: { since: string }) {
   );
 }
 
+/** A run in the merge stage whose turn it isn't yet: runs of a project merge one at a time. */
+export function MergeSlotBadge({ since, after }: { since: string; after?: number }) {
+  return (
+    <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300" title={`Since ${since}`}>
+      waiting to merge{after !== undefined && ` after #${after}`} ({ago(since)})
+    </Badge>
+  );
+}
+
 /** Paused by a person (Pause, or `factory pause`): unlike the usage-limit pause, it waits for them to continue it. */
 export function PausedBadge({ since }: { since: string }) {
   return (

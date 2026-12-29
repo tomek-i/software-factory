@@ -128,6 +128,8 @@ export interface RunOverview {
   issueClosed?: { pr: number };
   /** It stopped at its budget (see waitingOn); the parking reason breaks the spend down. */
   budgetReached?: NonNullable<Waiting["budgetReached"]> & { reason: string };
+  /** In the merge stage, it waits for another run of the project to merge first. */
+  mergeSlot?: Waiting["mergeSlot"];
   /** A finished run whose worktree and branch were not cleaned up yet (see leftoverOf). */
   leftover?: Leftover;
   /** What a run waiting for its author (`needs_info`) asked them. Agent text derived from the issue: show it as text only. */
@@ -274,7 +276,7 @@ export function runOverview(store: Store, project: Project, ref: string): RunOve
   const files = listRunFiles(runDir);
   const issueTitle = run.issue_number ? store.getIssue(project.id, run.issue_number)?.title : undefined;
   const hasRunDir = existsSync(runDir);
-  const { failure, issueClosed, budgetReached } = waitingOn(store, project, run);
+  const { failure, issueClosed, budgetReached, mergeSlot } = waitingOn(store, project, run);
   const budget = budgetReached && { ...budgetReached, reason: parkingEvent(store.listEvents(run.id))?.reason ?? "" };
   const leftover = leftoverOf(run, runDir);
   const questions = questionsOf(store, run, runDir, files);
@@ -288,6 +290,7 @@ export function runOverview(store: Store, project: Project, ref: string): RunOve
     ...(failure?.kind === "feedback" ? { openFeedback: failure.items } : {}),
     ...(issueClosed ? { issueClosed } : {}),
     ...(budget ? { budgetReached: budget } : {}),
+    ...(mergeSlot ? { mergeSlot } : {}),
     ...(leftover ? { leftover } : {}),
     ...(questions ? { questions } : {}),
     agents: store.listAgentRuns(run.id).map((a) => ({

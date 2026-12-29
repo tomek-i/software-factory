@@ -74,6 +74,8 @@ export interface RunRow {
   issueClosed?: { pr: number };
   /** At the quality gate, waiting for a check slot: every one on the machine is taken. */
   checkSlot?: { since: string };
+  /** In the merge stage, waiting for another run of its project to merge: the issue right before it. */
+  mergeSlot?: { since: string; after?: number };
   /** When a person paused it; no worker drives it until it is continued. */
   pausedAt?: string;
 }

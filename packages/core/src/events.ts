@@ -12,6 +12,10 @@ export type FactoryEvent =
   | { type: "gate:wait"; runId: string }
   /** A run that waited got its check slot. */
   | { type: "gate:slot"; runId: string }
+  /** The run waits for its project's merge slot (`pipeline/merge-slot.ts`), after the run of issue `after`. */
+  | { type: "merge:wait"; runId: string; after?: number }
+  /** A run that waited got its turn to merge. */
+  | { type: "merge:slot"; runId: string }
   | { type: "info"; runId: string; message: string };
 
 export class FactoryEvents {
