@@ -167,6 +167,11 @@ export async function answerThreads(ctx: StageContext, run: Run, worktree: Workt
     else forBuilder.push(thread);
   }
   if (forBuilder.length) {
+    if (ctx.overBudget(run)) {
+      // What the engine answered stands; the builder's threads are asked again once the run goes on.
+      writeAnswers(file, answers);
+      return { result: undefined };
+    }
     const turn = await threadsTurn(ctx, run, worktree, pr, forBuilder);
     if (turn.status !== "ok") {
       // What the engine answered stands; the builder's threads are asked again next time.

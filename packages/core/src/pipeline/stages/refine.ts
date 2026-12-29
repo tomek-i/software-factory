@@ -13,6 +13,7 @@ import type { StageContext, StepResult } from "./context.js";
  * spec round, and the engine puts it on the issue (see postSpec).
  */
 export async function refine(ctx: StageContext, run: Run): Promise<StepResult> {
+  if (ctx.overBudget(run)) return undefined;
   const issue = ctx.issueOf(run);
   const dir = ctx.runDir(run);
   const root = ctx.deps.project.repo_path;

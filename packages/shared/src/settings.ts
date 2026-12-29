@@ -10,6 +10,7 @@ export const SETTING_SECTIONS = [
   { key: "hard_rules", title: "Hard rules", about: "Changes that always stop for you, whatever the gate mode." },
   { key: "merge", title: "Merge", about: "How and when the PR is merged." },
   { key: "loops", title: "Loops", about: "How often a run may go back to an earlier stage. At the cap the run stops for you." },
+  { key: "budget", title: "Budget", about: "What a run's agents may spend before it stops for you. Leave empty for no limit." },
   { key: "builder", title: "Builder", about: "How the builder picks up a run that came back to it." },
   { key: "reviews", title: "Reviews", about: "Which review lenses run. The acceptance lens always runs." },
   { key: "security", title: "Security", about: "Deep security scans with the claude-security Claude Code plugin: of each change, and of the whole default branch with factory audit." },
@@ -144,6 +145,20 @@ export const SETTINGS: readonly Setting[] = [
   { path: "loops.max_build_iterations", section: "loops", label: "Build iterations", help: "Failed checks sending the build back.", kind: { type: "integer", min: 1 } },
   { path: "loops.max_review_rounds", section: "loops", label: "Review rounds", help: "Confirmed review findings sending the build back.", kind: { type: "integer", min: 1 } },
   { path: "loops.max_resyncs", section: "loops", label: "Re-syncs", help: "The merge stage sending the build back: conflicts, failed re-checks, open feedback with fix.", kind: { type: "integer", min: 1 } },
+  {
+    path: "budget.run_usd",
+    section: "budget",
+    label: "Per run (USD)",
+    help: "A run that has spent this much stops for you before its next agent turn. Try 3 to 5 times the median run cost from factory cost.",
+    kind: { type: "number" },
+  },
+  {
+    path: "budget.round_usd",
+    section: "budget",
+    label: "Per round (USD)",
+    help: "The same for the current round, counted from the run's latest move into build.",
+    kind: { type: "number" },
+  },
   { path: "builder.resume_follow_ups", section: "builder", label: "Resume earlier session", help: "Continue the builder's earlier session when a run comes back to it. Off, each round starts fresh with a summary of the earlier work, which costs much less.", kind: { type: "boolean" } },
 
   { path: "reviews.always", section: "reviews", label: "Every change", help: "The lenses that look at every change.", kind: { type: "list", options: REVIEWER_LENSES } },

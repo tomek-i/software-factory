@@ -78,6 +78,20 @@ describe("waitingOn", () => {
     expect(waitingOn(agent.store, agent.project, agent.run)).toEqual({});
   });
 
+  it("says the budget stopped a run, from the parking event's data, not its reason", () => {
+    const reason = "round budget reached: $4.20 of $4.00 (builder $4.20 over 1 round)";
+    const { store, project, run } = parkedRun("review", reason, { budget: { limit: "round", spentUsd: 4.2, maxUsd: 4, spend: {} } });
+    expect(waitingOn(store, project, run)).toEqual({ budgetReached: { limit: "round", spentUsd: 4.2, maxUsd: 4 } });
+    // The text alone is no budget stop, nor is it read as a loop cap.
+    const text = parkedRun("build", reason);
+    expect(waitingOn(text.store, text.project, text.run)).toEqual({});
+    const odd = parkedRun("build", reason, { budget: { limit: "day", spentUsd: 1, maxUsd: 1 } });
+    expect(waitingOn(odd.store, odd.project, odd.run)).toEqual({});
+    // Both limits reached: the round's comes as `also`, so both can be raised at once.
+    const both = parkedRun("review", "budget reached: …", { budget: { limit: "run", spentUsd: 16, maxUsd: 15, also: { limit: "round", spentUsd: 8, maxUsd: 7 } } });
+    expect(waitingOn(both.store, both.project, both.run).budgetReached).toEqual({ limit: "run", spentUsd: 16, maxUsd: 15, also: { limit: "round", spentUsd: 8, maxUsd: 7 } });
+  });
+
   it("gives the failed required checks of the merge stage", () => {
     const { store, project, run } = parkedRun("merge", "required check failed on PR #7: CodeQL (https://ci/1)", {
       failedChecks: [{ name: "CodeQL", link: "https://ci/1" }, { name: "test" }],

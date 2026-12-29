@@ -50,6 +50,13 @@ describe("factoryConfigSchema", () => {
     expect(config.reviews.always).toEqual(["code", "security", "docs"]);
   });
 
+  it("sets no budget by default, and takes only positive amounts", () => {
+    expect(factoryConfigSchema.parse({ version: 1 }).budget).toEqual({});
+    expect(factoryConfigSchema.parse({ version: 1, budget: { run_usd: 12.5, round_usd: 4 } }).budget).toEqual({ run_usd: 12.5, round_usd: 4 });
+    expect(factoryConfigSchema.safeParse({ version: 1, budget: { run_usd: 0 } }).success).toBe(false);
+    expect(factoryConfigSchema.safeParse({ version: 1, budget: { round_usd: -1 } }).success).toBe(false);
+  });
+
   it("rejects an unknown gate mode", () => {
     expect(factoryConfigSchema.safeParse({ version: 1, gates: { merge: "yolo" } }).success).toBe(false);
   });

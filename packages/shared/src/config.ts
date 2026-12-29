@@ -225,6 +225,15 @@ export const factoryConfigSchema = z.object({
       max_resyncs: z.number().int().min(1).default(3),
     })
     .prefault({}),
+  // What a run's agents may spend, in USD, before it stops for a human. Unset: no limit. Checked
+  // before each agent turn starts, so the turn that goes over still finishes.
+  budget: z
+    .object({
+      run_usd: z.number().positive().optional(),
+      // The current round: since the run last entered build (see roundStarts in pipeline/budget.ts).
+      round_usd: z.number().positive().optional(),
+    })
+    .prefault({}),
   builder: z
     .object({
       // A fix round resumed the builder's whole earlier session, so every turn re-read all of it and

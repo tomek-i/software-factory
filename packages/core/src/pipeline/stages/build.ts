@@ -12,6 +12,7 @@ import { DEFAULT_PORT_BASE, LONG_SUMMARY_BULLET, longSummaryBullets, prBody, rea
 import type { StageContext, StepResult } from "./context.js";
 
 export async function build(ctx: StageContext, run: Run): Promise<StepResult> {
+  if (ctx.overBudget(run)) return undefined;
   const dir = ctx.runDir(run);
   const issue = ctx.issueOf(run);
   const worktree = ensureWorktree(ctx, run);

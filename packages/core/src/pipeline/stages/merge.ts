@@ -160,6 +160,7 @@ export async function merge(ctx: StageContext, run: Run): Promise<StepResult> {
     let agentDecision: GateInput["agentDecision"];
     // Hard rules and open feedback need a human whatever the approver says, so it is only asked when it can decide.
     if (mode === "auto" && (run.unsafe || hits.length === 0) && feedback.reasons.length === 0) {
+      if (ctx.overBudget(run)) return undefined;
       const turn = await approverTurn(ctx, run, worktree, head);
       if (turn.status !== "ok") return ctx.agentTrouble(run, "approver", turn);
       agentDecision = { decision: turn.verdict.header.DECISION, reasons: bullets(section(turn.verdict.body, "reasons")) };
