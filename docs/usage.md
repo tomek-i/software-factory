@@ -213,6 +213,9 @@ factory unpause <run>      # let the worker continue a paused run from where it 
   What is kept and what the worker does with it: [Pausing a run](runs.md#pausing-a-run).
 - The worker continues stopped runs first, then starts queued issues in queue order.
 - It keeps to `concurrency.max_runs`, `--max-runs` and `github.max_starts_per_day`, and pauses on the usage limit.
+- Every `github.poll_interval_sec` it syncs the issues and finishes runs whose PR or issue was closed on GitHub.
+- A run waiting for answers goes back to triage once the issue's author, or a trusted author, answers in a comment.
+  The answer is added to the issue's description. See [Syncing with GitHub](runs.md#syncing-with-github).
 - How it picks, its limits and stopping: [Working through the queue](runs.md#working-through-the-queue).
 
 ## Web mode

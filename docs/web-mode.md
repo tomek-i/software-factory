@@ -8,6 +8,10 @@ The commands are in [Using the factory](usage.md#web-mode).
 
 - `factory serve` does what `factory work --all` does: the same picking, limits and stopping, across every project in the project list (see [Working through the queue](runs.md#working-through-the-queue)).
 - `factory stop`, `factory stop --now` and Ctrl+C stop it as they stop `factory work`.
+- Like the worker, it syncs every project with GitHub every `github.poll_interval_sec`, so the Backlog picks up new and closed issues on its own.
+  It also finishes runs whose PR or issue was closed there.
+  It sends a run back to triage once the issue's author or a trusted author answers its questions in a comment, added to the description under `## Answers`.
+  See [Syncing with GitHub](runs.md#syncing-with-github).
 - It drives each run in a child process of its own, so a run's git, GitHub and check commands never hold up the web app.
   Their progress still streams live; a child stopped by `factory stop --now` that does not give its run back within 10 seconds is killed, its agents with it.
 - It serves a web app for every project in the project list.

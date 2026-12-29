@@ -157,6 +157,8 @@ export function setup(
   const github: GithubPort = {
     commentOnIssue: (issue, body) => comments.push({ issue, body, id: 100 + comments.length, edits: 0 }),
     findComment: (issue, marker) => comments.findLast((c) => c.issue === issue && c.body.startsWith(marker))?.id,
+    issueComments: (issue) =>
+      comments.filter((c) => c.issue === issue).map((c) => ({ author: "factory-bot", body: c.body, createdAt: "2026-01-01T00:00:00Z", factory: c.body.startsWith("<!-- factory:") })),
     editComment: (id, body) => {
       const comment = comments.find((c) => c.id === id);
       if (!comment) throw new Error(`no comment ${id}`);

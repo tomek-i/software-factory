@@ -52,6 +52,8 @@ function setup(outcomes: DriveOutcome[], issues = [12], names = ["shop"]) {
       open: (entry) => contexts.find((c) => c.root === entry.path)!,
       trustedConfig: () => factoryConfigSchema.parse({ version: 1 }),
       fetchIssue: () => {},
+      syncIssues: () => ({ open: 0, closed: 0 }),
+      reconcile: () => [],
       drive,
       stopRequest: () => stop,
       tickMs: 5,

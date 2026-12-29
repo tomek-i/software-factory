@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { factoryConfigSchema, isTerminal, type FactoryConfigInput, type RunState } from "@factory/shared";
+import type { GithubPort } from "../github/port.js";
 import type { DriveOutcome } from "../pipeline/driver.js";
 import type { ProjectContext } from "../service/project.js";
 import type { DriveOptions } from "../service/runs.js";
@@ -85,6 +86,10 @@ function scheduler(projects: Project[], overrides: Partial<SchedulerOptions> = {
     open: (entry) => projects.find((p) => p.entry.path === entry.path)!.ctx,
     trustedConfig: (ctx) => projects.find((p) => p.ctx === ctx)!.trusted,
     fetchIssue: (_ctx, n) => void fetched.push(n),
+    // No GitHub: the periodic sync has tests of its own (scheduler.sync.test.ts).
+    syncIssues: () => ({ open: 0, closed: 0 }),
+    reconcile: () => [],
+    github: () => ({ issueComments: () => [] }) as unknown as GithubPort,
     drive: fake.drive,
     now: () => clock,
     stopRequest: () => stop,
