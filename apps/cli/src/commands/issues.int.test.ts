@@ -66,7 +66,7 @@ describe("issue commands", () => {
     const dir = repo();
     const linked: CommandRunner = (cmd, args, opts) => {
       if (cmd !== "gh" || args[1] !== "graphql") return run(cmd, args, opts);
-      return { code: 0, stdout: JSON.stringify({ data: { repository: { n1: { blockedBy: { nodes: [{ number: 246, state: "OPEN", repository: { nameWithOwner: "acme/shop" } }] } }, n2: { blockedBy: { nodes: [] } } } } }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { n1: { blockedBy: { totalCount: 1, nodes: [{ number: 246, state: "OPEN", repository: { nameWithOwner: "acme/shop" } }] } }, n2: { blockedBy: { totalCount: 0, nodes: [] } } } } }), stderr: "" };
     };
     runSync(dir, linked);
     runQueue(dir, ["1", "2"], true, linked);

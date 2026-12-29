@@ -37,8 +37,9 @@ import {
   waitingOn,
   waitingToStart,
   readyToStart,
-  refreshBlockers,
+  refreshQueueBlockers,
   blockersText,
+  openBlockers,
   labelPriority,
   priorityOf,
   type Priority,
@@ -382,7 +383,7 @@ export function createServer(options: ServerOptions): FastifyInstance {
       // Newest first, so the first is the latest.
       const latest = runs.find((r) => r.issue_number === issue.number);
       const position = queue.indexOf(issue.number);
-      const waitingOn = waiting.has(issue.number) ? blockersText(issue.blockers) : undefined;
+      const waitingOn = waiting.has(issue.number) ? blockersText(openBlockers(store, project.id, issue)) : undefined;
       return {
         number: issue.number,
         title: issue.title,
@@ -396,7 +397,7 @@ export function createServer(options: ServerOptions): FastifyInstance {
         // What it goes back to once a priority set by hand is taken off.
         labelPriority: labelPriority(issue.labels) ?? null,
         priorityByHand: issue.priority !== null,
-        ...(waitingOn && position === -1 ? { waitingOn } : {}),
+        ...(waitingOn ? { waitingOn } : {}),
         trusted: isTrustedIssue(config, issue),
         run: latest ? { id: latest.id, state: latest.state, waitingGate: latest.waiting_gate } : null,
       };
@@ -411,12 +412,8 @@ export function createServer(options: ServerOptions): FastifyInstance {
     const { store, project, config } = ctx;
     const result = syncIssues(store, project, options.run);
     const lines = reportLines(reconcileAndSweep(store, project, config, { run: options.run, github: options.github?.(project) }));
-    const waiting = waitingToStart(store, project.id).map((i) => i.number);
-    try {
-      if (waiting.length) refreshBlockers(store, project, waiting, options.github?.(project) ?? ghPort(project, options.run));
-    } catch (err) {
-      lines.push(`warning: could not read what the queued issues depend on: ${(err as Error).message.split("\n")[0]}`);
-    }
+    const unread = refreshQueueBlockers(store, project, () => options.github?.(project) ?? ghPort(project, options.run));
+    if (unread) lines.push(`warning: ${unread}`);
     changed(req.params.key);
     return { ...result, queued: store.listIssues({ project_id: project.id, queued: true }).length, lines };
   });

@@ -339,11 +339,73 @@ describe("Scheduler: starting queued issues", () => {
     const { s, issues } = scheduler([shop], { github });
     s.tick();
     expect(issues()).toEqual([]);
-    // Its run merged: the driver closed the issue in the store.
+    // As when the issue is closed here by reconciling or `factory sync`.
     states[9] = "done";
     shop.store.closeIssue(shop.row.id, 9);
     s.tick();
     expect(issues()).toEqual([1]);
+  });
+
+  it("starts a dependent issue on the tick after the run of its blocker merged", async () => {
+    const shop = project("shop");
+    shop.queue(1, 2);
+    const { github, states } = blocked({ 2: [1] }, { 1: "open" });
+    const { s, issues, drives } = scheduler([shop], { github });
+    s.tick();
+    expect(issues()).toEqual([1]);
+    states[1] = "done";
+    await drives[0]!.finish({ kind: "finished", state: "done" }, "done");
+    s.tick();
+    expect(issues()).toEqual([1, 2]);
+  });
+
+  it("lets an issue go once its blocker is done while the sync keeps failing", () => {
+    const shop = project("shop");
+    shop.queue(1);
+    const { github, states } = blocked({ 1: [246] }, { 246: "open" });
+    const { s, issues, advance } = scheduler([shop], { github, syncIssues: () => { throw new Error("too many issues"); } });
+    s.tick();
+    expect(issues()).toEqual([]);
+    states[246] = "done";
+    advance(POLL_MS);
+    s.tick();
+    expect(issues()).toEqual([1]);
+  });
+
+  it("holds only the issue GitHub won't say everything about", () => {
+    const shop = project("shop");
+    shop.queue(1, 2);
+    const github = { issueComments: () => [], completion: () => new Map(), blockedBy: (numbers: number[]) => new Map(numbers.map((n) => [n, n === 1 ? "unreadable" : []])) } as unknown as GithubPort;
+    const { s, issues, events } = scheduler([shop], { github: () => github });
+    s.tick();
+    expect(issues()).toEqual([2]);
+    expect(events).toContainEqual({ type: "skipped", project: "shop", reason: "could not read what the queued issues depend on: #1: GitHub doesn't show everything it is blocked by" });
+  });
+
+  it("asks once per sync about a blocker closed here but still open on GitHub", () => {
+    const shop = project("shop");
+    shop.queue(1);
+    shop.store.upsertIssue(shop.row.id, { ...shop.store.getIssue(shop.row.id, 1)!, number: 9, title: "First" });
+    const { github } = blocked({ 1: [9] }, { 9: "open" });
+    let asked = 0;
+    const counted = { ...github(), blockedBy: (n: number[]) => (asked++, github().blockedBy(n)) } as GithubPort;
+    const { s, issues } = scheduler([shop], { github: () => counted });
+    s.tick();
+    shop.store.closeIssue(shop.row.id, 9);
+    for (let i = 0; i < 10; i++) s.tick();
+    expect(issues()).toEqual([]);
+    expect(asked).toBe(2);
+  });
+
+  it("doesn't say an issue waits whose run is going on", () => {
+    const shop = project("shop");
+    shop.queue(1);
+    shop.store.writeState(shop.store.createRun({ project_id: shop.row.id, title: "Issue 1", issue_number: 1 }).id, "build");
+    shop.store.setBlockers(shop.row.id, 1, [{ number: 246, source: "github", state: "open" }]);
+    const { s, issues, events } = scheduler([shop], { github: blocked({ 1: [246] }, { 246: "open" }).github });
+    s.tick();
+    expect(issues()).toEqual([1]);
+    expect(events.filter((e) => e.type === "waiting")).toEqual([]);
   });
 
   it("keeps an issue waiting whose blocker was closed without being done, and says why", () => {
@@ -377,7 +439,7 @@ describe("Scheduler: starting queued issues", () => {
     const { s, issues, events } = scheduler([shop, blog], { github: () => failing });
     s.tick();
     expect(issues()).toEqual([2]);
-    expect(events).toContainEqual({ type: "skipped", project: "shop", reason: "could not read what its queued issues depend on: no network" });
+    expect(events).toContainEqual({ type: "skipped", project: "shop", reason: "could not read what the queued issues depend on: no network" });
   });
 
   it("doesn't start an issue unqueued before its turn, or closed on GitHub", () => {

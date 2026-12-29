@@ -144,6 +144,8 @@ export interface ImportReport {
     queued: number[];
     /** Existing issues the snapshot says the factory opened: a claim the next fetch from GitHub settles. */
     created_by_factory: number[];
+    /** Existing issues without a priority set by hand, which the snapshot had one for. */
+    prioritised: number[];
   };
   lessons: {
     added: number;
@@ -166,6 +168,7 @@ export function importChangeCount(report: ImportReport): number {
     report.issues.added.length +
     report.issues.queued.length +
     report.issues.created_by_factory.length +
+    report.issues.prioritised.length +
     report.lessons.added +
     report.lessons.decided +
     report.draft_issues +
@@ -194,7 +197,7 @@ export function importSnapshot(store: Store, project: Project, input: unknown, o
     decisions: 0,
     agent_runs: 0,
     agent_run_conflicts: [],
-    issues: { added: [], queued: [], created_by_factory: [] },
+    issues: { added: [], queued: [], created_by_factory: [], prioritised: [] },
     lessons: { added: 0, decided: 0, missing_run: 0 },
     draft_issues: 0,
     drafts_done: 0,
@@ -368,7 +371,10 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
       report.issues.created_by_factory.push(issue.number);
     }
     // Set by hand here wins; what the issue waits on isn't in the file, and is read from GitHub.
-    if (issue.priority !== null && local.priority === null) store.setPriority(project.id, issue.number, issue.priority as Priority);
+    if (issue.priority !== null && local.priority === null) {
+      store.setPriority(project.id, issue.number, issue.priority as Priority);
+      report.issues.prioritised.push(issue.number);
+    }
     if (queuedThere && local.state === "open" && (local.queued_at === null || time(issue.queued_at) > time(local.queued_at))) {
       queue.run(issue.queued_at, nextSeq(), project.id, issue.number);
       report.issues.queued.push(issue.number);

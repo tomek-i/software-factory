@@ -146,6 +146,7 @@ function describeImport(report: ImportReport, style: Style): string {
     report.issues.added.length > 0 && `${report.issues.added.length} added (${numbers(report.issues.added)})`,
     report.issues.queued.length > 0 && `${report.issues.queued.length} queued (${numbers(report.issues.queued)})`,
     report.issues.created_by_factory.length > 0 && `${report.issues.created_by_factory.length} claimed as opened by the factory, for GitHub to confirm (${numbers(report.issues.created_by_factory)})`,
+    report.issues.prioritised.length > 0 && `${report.issues.prioritised.length} given a priority (${numbers(report.issues.prioritised)})`,
   ]);
   row("lessons", [report.lessons.added > 0 && `${report.lessons.added} added`, report.lessons.decided > 0 && `${report.lessons.decided} decided`]);
   row("draft issues", [report.draft_issues > 0 && `${report.draft_issues} added`]);

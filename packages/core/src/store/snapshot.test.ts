@@ -146,7 +146,7 @@ describe("importSnapshot", () => {
     const report = importSnapshot(b.store, b.project, carry(snapshot));
     expect(report.runs).toEqual({ added: [a.done.id], present: 0 });
     // #2 is not added: its run is still active on the laptop, so it was exported as not queued.
-    expect(report.issues).toEqual({ added: [3, 4], queued: [], created_by_factory: [] });
+    expect(report.issues).toEqual({ added: [3, 4], queued: [], created_by_factory: [], prioritised: [] });
     expect(report).toMatchObject({ run_events: 2, decisions: 1, agent_runs: 1, lessons: { added: 3, decided: 0, missing_run: 0 }, draft_issues: 1, drafts_done: 1 });
 
     // The queue keeps its order, less #2, which the laptop is still working on; the factory's marker
@@ -203,7 +203,7 @@ describe("importSnapshot", () => {
     b.store.upsertIssue(b.project.id, issue(2));
     b.store.upsertIssue(b.project.id, issue(3));
     b.store.setPriority(b.project.id, 3, 3);
-    importSnapshot(b.store, b.project, file());
+    expect(importSnapshot(b.store, b.project, file()).issues.prioritised).toEqual([2]);
     expect([2, 3, 4].map((n) => b.store.getIssue(b.project.id, n)!.priority)).toEqual([1, 3, null]);
 
     const old = file();
@@ -309,7 +309,7 @@ describe("importSnapshot", () => {
       snapshot.issues.push({ ...snapshot.issues[0]!, number: 9, state: "closed", queued_at: "2026-01-01T00:00:00.000Z", queue_seq: 9 });
 
       const report = importSnapshot(b.store, b.project, snapshot);
-      expect(report.issues).toEqual({ added: [], queued: [], created_by_factory: [] });
+      expect(report.issues).toEqual({ added: [], queued: [], created_by_factory: [], prioritised: [] });
       expect(b.store.getIssue(b.project.id, 1)?.queued_at).toBeNull();
       expect(b.store.getIssue(b.project.id, 9)).toBeUndefined();
     });

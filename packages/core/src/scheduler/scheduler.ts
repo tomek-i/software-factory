@@ -16,7 +16,7 @@ import { answerRun, driveIssue, trustedConfig, type DriveDeps, type Driven, type
 import type { Issue, Project, Run } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 import { byStartOrder } from "./priority.js";
-import { atStartLimit, readyToStart, startLimit, waitingToStart, type StartLimit } from "./start-limit.js";
+import { atStartLimit, readyToStart, refreshQueueBlockers, startLimit, waitingToStart, type StartLimit } from "./start-limit.js";
 import { readStopRequest, type StopRequest } from "./stop.js";
 
 /**
@@ -154,6 +154,8 @@ interface Opened {
   syncError?: string;
   /** Why reading what its queued issues depend on last failed, so it is said once. */
   blockersError?: string;
+  /** Issues GitHub said are still blocked when they were about to start; asked about again at the next sync. */
+  held?: Set<number>;
   /** The warnings of its last reconcile, so one that persists is said once. */
   syncWarnings?: Set<string>;
 }
@@ -355,8 +357,10 @@ export class Scheduler {
     try {
       synced = (this.options.syncIssues ?? ((c: ProjectContext) => syncIssues(c.store, c.project, this.options.run)))(ctx);
     } catch (err) {
-      // Reconciling asks the same GitHub: it waits for the next interval with the sync.
+      // Reconciling asks the same GitHub: it waits for the next interval with the sync. What the queue
+      // waits on is still read: a sync that keeps failing must not hold an issue whose blocker is done.
       this.syncFailed(project, err);
+      this.refreshQueue(project);
       return;
     }
     project.syncError = undefined;
@@ -379,24 +383,21 @@ export class Scheduler {
   /** Read again what the project's queued issues wait on, so one whose blocker is done starts. */
   private refreshQueue(project: Opened): void {
     const { store, project: row } = project.ctx;
-    const waiting = waitingToStart(store, row.id).map((i) => i.number);
-    try {
-      if (waiting.length) refreshBlockers(store, row, waiting, this.port(project));
-      project.blockersError = undefined;
-    } catch (err) {
-      // Not a failed sync: the issues are current, and each is asked about again before it starts.
-      const reason = `could not read what its queued issues depend on: ${(err as Error).message.split("\n")[0]}`;
-      if (project.blockersError !== reason) this.emit({ type: "skipped", project: row.name, reason });
-      project.blockersError = reason;
-    }
+    project.held = undefined;
+    // Not a failed sync: the issues are current, and each is asked about again before it starts.
+    const reason = refreshQueueBlockers(store, row, () => this.port(project));
+    if (reason !== undefined && project.blockersError !== reason) this.emit({ type: "skipped", project: row.name, reason });
+    project.blockersError = reason;
     this.sayWaiting(project);
   }
 
   private sayWaiting(project: Opened): void {
     const { store, project: row } = project.ctx;
+    // One with a run going on is past waiting, whatever still blocks it.
+    const waiting = new Set(waitingToStart(store, row.id).map((i) => i.number));
     for (const issue of store.listIssues({ project_id: row.id })) {
       const key = keyOf(project, issue.number);
-      const reason = issue.state === "open" && issue.queued_at ? blockersText(issue.blockers) : undefined;
+      const reason = waiting.has(issue.number) ? blockersText(issue.blockers) : undefined;
       if (reason === undefined) this.saidWaiting.delete(key);
       else if (this.saidWaiting.get(key) !== reason) {
         this.saidWaiting.set(key, reason);
@@ -643,7 +644,7 @@ export class Scheduler {
     const found: { candidate: Candidate; issue: Issue }[] = [];
     for (const project of projects) {
       for (const issue of readyToStart(project.ctx.store, project.ctx.project.id)) {
-        if (!this.cooling(project, issue.number, now)) found.push({ candidate: { project, issue: issue.number }, issue });
+        if (!this.cooling(project, issue.number, now) && !project.held?.has(issue.number)) found.push({ candidate: { project, issue: issue.number }, issue });
       }
     }
     return found.sort((a, b) => byStartOrder(a.issue, b.issue)).map((f) => f.candidate);
@@ -699,7 +700,14 @@ export class Scheduler {
     try {
       (this.options.fetchIssue ?? ((ctx, n) => fetchIssue(ctx.store, ctx.project, n, this.options.run)))(candidate.project.ctx, candidate.issue);
       // Queued or edited since the last sync, or a blocker reopened. A run going on is past waiting.
-      if (!candidate.runId) refreshBlockers(store, row, [candidate.issue], this.port(candidate.project));
+      if (!candidate.runId) {
+        const failed = refreshBlockers(store, row, [candidate.issue], this.port(candidate.project)).get(candidate.issue);
+        if (failed) {
+          this.coolDown(candidate.project, candidate.issue, now);
+          this.emit({ type: "skipped", project: row.name, issue: candidate.issue, reason: `could not tell what it depends on: ${failed}` });
+          return false;
+        }
+      }
     } catch (err) {
       this.coolDown(candidate.project, candidate.issue, now);
       this.emit({ type: "skipped", project: row.name, issue: candidate.issue, reason: `could not fetch it: ${(err as Error).message.split("\n")[0]}` });
@@ -708,6 +716,8 @@ export class Scheduler {
     const issue = store.getIssue(row.id, candidate.issue);
     if (issue?.state !== "open" || issue.queued_at === null) return false;
     if (candidate.runId || issue.blockers.length === 0) return true;
+    // Its blocker may be closed here but not on GitHub, so it would be asked about at every tick.
+    if (this.options.sync !== false) (candidate.project.held ??= new Set()).add(candidate.issue);
     this.sayWaiting(candidate.project);
     return false;
   }
@@ -786,6 +796,8 @@ export class Scheduler {
     void driving
       .then(({ outcome, run }) => {
         this.emit({ type: "finished", project: name, issue, run, outcome });
+        // The merge closed its issue on GitHub: sync now, so what waits on it starts at the next tick.
+        if (outcome.kind === "finished" && outcome.state === "done") project.pollAt = undefined;
         if (outcome.kind === "rate_limited") this.pause(outcome.resetsAt, project, issue);
         // A paused run waits for its unpause, not for a cooldown: unpaused, it continues at the next tick.
         if (outcome.kind === "stopped" && !outcome.paused) this.coolDown(project, issue, this.now());

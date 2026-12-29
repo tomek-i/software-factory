@@ -130,10 +130,13 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
   - GitHub's own "blocked by" links;
   - a `Depends on: #12, #15` line in the issue's text, which the issue writer adds to sub-issues.
     The number may be a pull request's.
+    Put them all on one line that starts with `Depends on:`; at most 50, and only this repository's.
+    A number GitHub doesn't have (a typo, a deleted issue) blocks nothing.
 - An issue closed as completed, or a merged pull request, no longer blocks.
 - One closed as not planned or duplicate, or a pull request closed without merging, keeps the issue waiting: what it needs was never built.
   Remove the link or the line to let it start.
-- The worker reads this at every sync, and again right before it starts an issue.
+- The worker reads this at every sync, once a run it drove is merged, and again right before it starts an issue.
+- An issue GitHub won't say everything about (a blocker your login can't see) doesn't start, and the worker says why; the other issues go on.
 - `factory run 12` starts an issue whatever it depends on.
 - `factory status`, `factory issues`, `factory work` and the Backlog say what an issue waits on: "waiting on #12".
 - Two issues that depend on each other both wait; the text names them.

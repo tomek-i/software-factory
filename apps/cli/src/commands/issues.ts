@@ -1,4 +1,4 @@
-import { byStartOrder, fetchIssue, ghPort, heldStartLimit, parsePriority, reconcileAndSweep, refreshBlockers, reportLines, syncIssues, waitingToStart, type Priority, type CommandRunner, type GithubPort, type Issue } from "@factory/core";
+import { byStartOrder, fetchIssue, ghPort, heldStartLimit, parsePriority, reconcileAndSweep, refreshQueueBlockers, reportLines, syncIssues, type Priority, type CommandRunner, type GithubPort, type Issue } from "@factory/core";
 import { isTrustedIssue, type FactoryConfig } from "@factory/shared";
 import { CliError, withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
@@ -14,13 +14,8 @@ export function runSync(cwd: string, run?: CommandRunner, github?: GithubPort, s
     cwd,
     ({ store, project, config }) => {
       const result = syncIssues(store, project, run);
-      const waiting = waitingToStart(store, project.id).map((i) => i.number);
-      let warning = "";
-      try {
-        if (waiting.length) refreshBlockers(store, project, waiting, github ?? ghPort(project, run));
-      } catch (err) {
-        warning = `warning: could not read what the queued issues depend on: ${(err as Error).message.split("\n")[0]}\n`;
-      }
+      const unread = refreshQueueBlockers(store, project, () => github ?? ghPort(project, run));
+      const warning = unread ? `warning: ${unread}\n` : "";
       const queued = store.listIssues({ project_id: project.id, queued: true }).length;
       const reconciled = reportLines(reconcileAndSweep(store, project, config, { run, github }));
       const count = (n: number) => style.detail(String(n));

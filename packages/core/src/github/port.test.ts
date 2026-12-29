@@ -27,7 +27,7 @@ describe("ghPort", () => {
   it("reads what blocks issues, in one request, telling done from dropped and other repositories' issues", () => {
     const node = (number: number, state: string, stateReason: string | null, nameWithOwner = "O/R") => ({ number, state, stateReason, repository: { nameWithOwner } });
     const nodes = [node(2, "OPEN", null), node(3, "CLOSED", "COMPLETED"), node(4, "CLOSED", "NOT_PLANNED"), node(5, "CLOSED", "DUPLICATE"), node(6, "OPEN", "REOPENED", "o/api")];
-    const { calls, run } = fakeGh(JSON.stringify({ data: { repository: { n1: { blockedBy: { nodes } }, n7: { blockedBy: { nodes: [] } } } } }));
+    const { calls, run } = fakeGh(JSON.stringify({ data: { repository: { n1: { blockedBy: { totalCount: 5, nodes } }, n7: { blockedBy: { totalCount: 0, nodes: [] } } } } }));
     expect(ghPort(project, run).blockedBy([1, 7])).toEqual(
       new Map([
         [
@@ -51,9 +51,13 @@ describe("ghPort", () => {
     const answer = (errors: object[], data: object | null = null): CommandRunner => () => ({ code: 1, stdout: JSON.stringify({ data, errors }), stderr: errors.map((e) => (e as { message: string }).message).join("\n") });
     expect(ghPort(project, answer([{ message: "Field 'blockedBy' doesn't exist on type 'Issue'" }])).blockedBy([1])).toEqual(new Map());
     expect(() => ghPort(project, answer([{ type: "RATE_LIMITED", message: "API rate limit exceeded" }])).blockedBy([1])).toThrow(/rate limit/);
-    // Part of the answer could not be read: a blocker may be missing from it.
-    const partial = answer([{ type: "FORBIDDEN", path: ["repository", "n1", "blockedBy", "nodes", 0], message: "no access" }], { repository: { n1: { blockedBy: { nodes: [null] } } } });
-    expect(() => ghPort(project, partial).blockedBy([1])).toThrow(/no access/);
+    // Part of one answer could not be read: a blocker may be missing from it, and only from it.
+    const partial = answer([{ type: "FORBIDDEN", path: ["repository", "n1", "blockedBy", "nodes", 0], message: "no access" }], { repository: { n1: { blockedBy: { totalCount: 1, nodes: [null] } }, n2: { blockedBy: { totalCount: 0, nodes: [] } } } });
+    expect(ghPort(project, partial).blockedBy([1, 2])).toEqual(new Map<number, unknown>([[1, "unreadable"], [2, []]]));
+    // Left out without an error, or past the first page.
+    const hidden = (blockedBy: object) => ghPort(project, fakeGh(JSON.stringify({ data: { repository: { n1: { blockedBy } } } })).run).blockedBy([1]).get(1);
+    expect(hidden({ totalCount: 1, nodes: [] })).toBe("unreadable");
+    expect(hidden({ totalCount: 1, nodes: [null] })).toBe("unreadable");
     expect(() => ghPort(project, fakeGh("", 1).run).blockedBy([1])).toThrow(/boom/);
     expect(() => ghPort(project, fakeGh("{}").run).blockedBy([1])).toThrow(GithubError);
   });
