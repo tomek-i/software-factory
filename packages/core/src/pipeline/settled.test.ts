@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { factoryConfigSchema } from "@factory/shared";
 import { Store, type RunEvent } from "../store/store.js";
-import { acceptedChecks, acceptedSection, acceptProblem, type Settled } from "./settled.js";
+import { acceptedSection, isAccepted, acceptProblem, type Settled } from "./settled.js";
 import { RunMachine } from "./transitions.js";
 
 const check = { name: "e2e", bucket: "fail" as const };
@@ -10,9 +10,10 @@ const event = (to_state: string, settled?: Settled) => ({ to_state, data: settle
 
 describe("what the settler accepted", () => {
   it("holds for that commit only, and until the builder changes something", () => {
-    expect(acceptedChecks([event("merge", accept)], "abc")).toEqual(["e2e"]);
-    expect(acceptedChecks([event("merge", accept)], "def")).toEqual([]);
-    expect(acceptedChecks([event("merge", accept), event("build")], "abc")).toEqual([]);
+    expect(isAccepted([event("merge", accept)], "abc", check)).toBe(true);
+    expect(isAccepted([event("merge", accept)], "def", check)).toBe(false);
+    expect(isAccepted([event("merge", accept)], "abc", { name: "e2e", link: "https://x/run/2" })).toBe(false);
+    expect(isAccepted([event("merge", accept), event("build")], "abc", check)).toBe(false);
     expect(acceptedSection([event("merge", accept), event("build")])).toBeUndefined();
     expect(acceptedSection([event("merge", accept)])).toContain("- Check e2e failed: It fails on main too, says `@bob`.");
   });
@@ -39,7 +40,7 @@ describe("RunMachine.settle", () => {
   };
   const back: Settled = { loop: "gate", decision: "SEND_BACK", to: "refine", reason: "r", instructions: "i" };
 
-  it("goes back only as far as a human could, never on, and never twice more than allowed", () => {
+  it("goes back to the spec only, never on, and never twice more than allowed", () => {
     const { store, id, machine } = setup("gate");
     for (const to of ["review", "merge", "done", "build", "gate"] as const) expect(() => machine.settle(id, to, back, { reason: "x" }), to).toThrow(/cannot move a run/);
     expect(() => machine.settle(id, "gate", { ...accept, loop: "gate" }, { reason: "x" })).toThrow(/cannot move a run/);

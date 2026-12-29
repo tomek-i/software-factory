@@ -91,7 +91,7 @@ describe("rolePrompt with the project's CLAUDE.md", () => {
     (p: string) =>
       p === PROJECT_NOTES_FILE ? notes : extra[p];
   const none = () => undefined;
-  const READING: [PromptRole, ReviewLens?][] = [["triage"], ["refine"], ["critic"], ["builder"], ["reviewer", "code"], ["reviewer", "security"], ["verifier"], ["issue_writer"]];
+  const READING: [PromptRole, ReviewLens?][] = [["triage"], ["refine"], ["critic"], ["builder"], ["reviewer", "code"], ["reviewer", "security"], ["verifier"], ["settler"], ["issue_writer"]];
 
   it("appends it after the role prompt, framed as the project's notes, for the roles that read the code", () => {
     for (const [role, lens] of READING) {

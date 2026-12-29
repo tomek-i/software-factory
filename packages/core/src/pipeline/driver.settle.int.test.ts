@@ -19,6 +19,7 @@ const settler = (decision: string, { to = "", instructions = "Write fixed into f
 });
 const HAND = settler("HAND_TO_PERSON", { instructions: "" });
 const CONFIRMED: FakeStep = { role: "verifier", output: review("CONFIRMED", "major") };
+const refined = `STATUS: REFINED\n\n## Summary\n- clearer\n\n## Acceptance criteria\n- [ ] feature.txt says fixed\n\n## Scope\n- add feature.txt\n\n## Out of scope\n- anything else\n\n## Open questions\nNone.\n`;
 const settledEvents = (store: ReturnType<typeof setup>["store"], id: string) => store.listEvents(id).flatMap((e) => settledOf(e) ?? []);
 const roles = (fake: ReturnType<typeof setup>["fake"]) => fake.calls().map((c) => c.role);
 
@@ -64,17 +65,31 @@ describe("PipelineDriver: the settler", () => {
   });
 
   it("sends the run back to the spec, which gets the instructions", async () => {
-    const refined = `STATUS: READY\n\n## Summary\n- clearer\n\n## Problem\nx\n\n## Acceptance criteria\n- AC-1: it says fixed\n`;
     const { driver, store, fake } = setup(
-      [{ output: TRIAGE() }, buildStep("broken"), settler("SEND_BACK", { to: "refine", instructions: "The spec must name the word fixed." }), { role: "refine", output: refined }],
+      [
+        { output: TRIAGE() },
+        buildStep("broken"),
+        settler("SEND_BACK", { to: "refine", instructions: "The spec must name the word fixed." }),
+        // A refine turn that dies must not lose what the settler said.
+        { role: "refine", stream: "error_max_turns", exitCode: 1 },
+        { role: "refine", output: refined },
+        { ...buildStep("fixed"), role: "builder" },
+        CODE_PASS,
+        { role: "reviewer-acceptance", output: 'VERDICT: PASS\n\n## Summary\n- met\n\n## Findings\nNone.\n\n## Criteria\n```json\n[{ "id": "AC-1", "status": "MET", "evidence": "check.js:3 reads feature.txt" }]\n```\n' },
+      ],
       { config: config(ONE_BUILD) },
     );
     const run = driver.startRun(12);
-    await driver.drive(run.id);
+    expect(await driver.drive(run.id)).toMatchObject({ kind: "parked", reason: expect.stringContaining("refine agent failed") });
+    driver["ctx"].machine.resume(run.id, "refine", { comment: "try again" });
+    expect(await driver.drive(run.id)).toEqual({ kind: "finished", state: "done" });
 
     expect(moves(store, run.id)).toContain("gate>refine");
     expect(settledEvents(store, run.id)).toMatchObject([{ decision: "SEND_BACK", to: "refine" }]);
-    expect(fake.calls().find((c) => c.role === "refine")!.stdin).toContain("The spec must name the word fixed.");
+    const said = (role: string) => fake.calls().filter((c) => c.role === role).map((c) => c.stdin.includes("The spec must name the word fixed."));
+    expect(said("refine")).toEqual([true, true]);
+    // The spec has it now; the builder gets the spec, not a note meant for refine.
+    expect(said("builder")).toEqual([false, false]);
   });
 
   it("hands the run to a person with its reason", async () => {
@@ -94,7 +109,7 @@ describe("PipelineDriver: the settler", () => {
 
     expect(await driver.drive(run.id)).toMatchObject({ kind: "parked", reason: expect.stringContaining("the settler did not decide: ") });
     expect(store.getRun(run.id)!.state).toBe("needs_human");
-    expect(waitingOn(store, project, store.getRun(run.id)!).settler).toMatchObject({ outcome: "failed", reason: expect.stringContaining("SEND_BACK needs TO: one of refine, build") });
+    expect(waitingOn(store, project, store.getRun(run.id)!).settler).toMatchObject({ outcome: "failed", reason: expect.stringContaining("TO") });
   });
 
   it("may not accept a failed quality gate or a confirmed finding", async () => {
@@ -178,6 +193,30 @@ describe("PipelineDriver: the settler", () => {
     stranger.driver["ctx"].machine.resume(run.id, "build", { comment: "go" });
     expect(await stranger.driver.drive(run.id)).toMatchObject({ kind: "parked", reason: expect.stringContaining("cap reached (1)") });
     expect(roles(stranger.fake)).not.toContain("settler");
+  });
+
+  it("drops an acceptance when the check fails again or an alert is opened before the merge", async () => {
+    const again = setup([{ output: TRIAGE() }, buildStep("fixed"), CODE_PASS, settler("ACCEPT"), HAND], { config: FEEDBACK });
+    again.pr.allChecks = [[{ ...E2E, link: "https://x/1" }], [{ ...E2E, link: "https://x/2" }]];
+    expect(await again.driver.drive(again.driver.startRun(12).id)).toMatchObject({ kind: "parked", reason: expect.stringContaining("the settler handed it to you") });
+    expect(again.merges).toEqual([]);
+
+    const alert = setup([{ output: TRIAGE() }, buildStep("fixed"), CODE_PASS, settler("ACCEPT"), HAND], { config: FEEDBACK });
+    alert.pr.allChecks = [[E2E]];
+    let looks = 0;
+    alert.github.codeScanningAlerts = () => (looks++ ? [{ number: 1 } as never] : []);
+    expect(await alert.driver.drive(alert.driver.startRun(12).id)).toMatchObject({ kind: "parked", reason: expect.stringContaining("the settler handed it to you") });
+    expect(alert.merges).toEqual([]);
+  });
+
+  it("does not end a run that has a PR when the critic rejects the spec it was sent back for", async () => {
+    const { driver, comments } = setup(
+      [{ output: TRIAGE() }, { role: "critic", output: "VERDICT: ACCEPT\n\n## Summary\n- holds\n" }, buildStep("broken"), settler("SEND_BACK", { to: "refine" }), { role: "refine", output: refined }, { role: "critic", output: "VERDICT: REJECT\n\n## Summary\n- no\n\n## Problems\n- cannot work\n" }],
+      { config: config(ONE_BUILD, "", "merge: always\nreview: auto\ncritic: auto")},
+    );
+    const run = driver.startRun(12);
+    expect(await driver.drive(run.id)).toMatchObject({ kind: "parked", state: "needs_human", reason: "the spec critic rejected the issue, which already has PR #7: cannot work" });
+    expect(comments.some((c) => c.body.includes("will not work on this issue"))).toBe(false);
   });
 
   it("does nothing more when the run was cancelled while it ran", async () => {

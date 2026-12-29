@@ -38,7 +38,7 @@ export const PROJECT_NOTES_MAX_CHARS = 20_000;
  * Roles that read the repo's code and so get `CLAUDE.md`. The approver weighs reports and the diff,
  * capture plans pages from the diff and the learner looks back at the run: they do not.
  */
-const PROJECT_NOTES_ROLES: ReadonlySet<PromptRole> = new Set<PromptRole>(["triage", "refine", "critic", "builder", "reviewer", "verifier", "issue_writer"]);
+const PROJECT_NOTES_ROLES: ReadonlySet<PromptRole> = new Set<PromptRole>(["triage", "refine", "critic", "builder", "reviewer", "verifier", "settler", "issue_writer"]);
 
 /** `text` cut to the cap at a line break, with a note saying so; whole when it fits. */
 function capNotes(text: string): string {

@@ -1,5 +1,6 @@
 import type { RunState } from "@factory/shared";
 import type { RunEvent } from "../store/store.js";
+import type { PullRequestCheck } from "../github/port.js";
 import { feedbackDataOf, oneLine, type FeedbackData } from "./feedback.js";
 import { quietMentions } from "./shared.js";
 
@@ -56,9 +57,12 @@ export function settlerInstructions(events: RunEvent[], since: string): Settled 
   return last && settledOf(last);
 }
 
-/** The failed checks the settler accepted on exactly this commit, and nothing went back to the builder since. */
-export function acceptedChecks(events: RunEvent[], head: string): string[] {
-  return acceptances(events).flatMap((s) => (s.commit === head ? (s.accepted ?? []).map((c) => c.name) : []));
+/**
+ * Whether the settler accepted this failure of this check, on exactly this commit, with nothing back
+ * at the builder since. By its link too: a check that ran again and failed again is a new failure.
+ */
+export function isAccepted(events: RunEvent[], head: string, check: Pick<PullRequestCheck, "name" | "link">): boolean {
+  return acceptances(events).some((s) => s.commit === head && (s.accepted ?? []).some((c) => c.name === check.name && c.link === check.link));
 }
 
 function acceptances(events: RunEvent[]): Settled[] {
@@ -90,8 +94,12 @@ export function acceptProblem(loop: SettledLoop, data: unknown, openAlerts: () =
   if (!feedback) return "the default branch could not be brought in cleanly";
   if (feedback.threads.length) return "review threads are open";
   if (!feedback.checks.length) return "there is nothing it could accept";
+  return alertProblem(openAlerts);
+}
+
+/** Dismissing an alert is a person's call (see service/checks.ts), so passing one by is too. */
+export function alertProblem(openAlerts: () => number): string | undefined {
   try {
-    // Dismissing an alert is a person's call (see service/checks.ts), so passing one by is too.
     return openAlerts() ? "code scanning alerts are open on the PR" : undefined;
   } catch (err) {
     return `the PR's code scanning alerts could not be read (${oneLine((err as Error).message)})`;

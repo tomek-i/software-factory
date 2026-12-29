@@ -224,7 +224,8 @@ function followUpReasons(ctx: StageContext, run: Run): string[] {
     .at(-1);
   if (human) parts.push("", `A human sent this back to you with this comment: ${human.comment}`);
   const settled = settlerInstructions(events, lastBuild);
-  if (settled) {
+  // One for refine is in the new spec by now.
+  if (settled && settled.to !== "refine") {
     parts.push("", "The rounds so far did not get past this, so an agent looked into why and suggests, for this round:", "", settled.instructions!, "", "Check it against the code. It does not widen the issue, and tests and checks are never weakened to pass.");
   }
   return parts.length && parts[0] === "" ? parts.slice(1) : parts;

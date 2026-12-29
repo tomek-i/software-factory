@@ -27,7 +27,7 @@ import { changeReport } from "../hard-rules.js";
 import { mergeSlotDir, takeMergeSlot, type MergeSlot } from "../merge-slot.js";
 import { bullets, pause, readValid, reviewPath, runEvidence, section, verdictPath } from "../shared.js";
 import { isFactoryNote } from "../reviews.js";
-import { acceptedChecks } from "../settled.js";
+import { alertProblem, isAccepted } from "../settled.js";
 import { answerThreads, postThreadAnswers, reopenedThreads } from "../threads.js";
 import type { StageContext, StepResult } from "./context.js";
 
@@ -110,6 +110,10 @@ async function mergeInTurn(ctx: StageContext, run: Run, slot: MergeSlot): Promis
     } catch (err) {
       return { result: ctx.escalate(run, `could not read the review threads and checks of PR #${number}: ${(err as Error).message}`) };
     }
+    // What the settler accepted, unless an alert was opened since.
+    const events = ctx.deps.store.listEvents(run.id);
+    const left = read.checks.filter((c) => !isAccepted(events, head, c));
+    if (left.length < read.checks.length && !alertProblem(() => github.codeScanningAlerts(number).length)) read = { ...read, checks: left };
     // The factory's notes the thread pass could not resolve always hold the merge for a human,
     // whatever the mode: a PR is never merged with one open. Everyone else's follow the mode.
     const notes = read.threads.filter((t) => isFactoryNote(t, reopened));
@@ -212,16 +216,13 @@ type FeedbackOutcome = { result: StepResult } | { reasons: string[]; data?: Reco
 
 /**
  * The open feedback the human approval that still covers `head` was parked with ("merge anyway").
- * A new commit from the builder, or a new thread or failed check, is not covered. The failed checks
- * the settler accepted on `head` count too.
+ * A new commit from the builder, or a new thread or failed check, is not covered.
  */
 function acknowledgedFeedback(ctx: StageContext, run: Run, worktree: Worktree, head: string): Acknowledged {
+  if (!approvalCovers(ctx, run, worktree, head)) return { threads: [], checks: [] };
   const events = ctx.deps.store.listEvents(run.id);
-  const accepted = acceptedChecks(events, head);
-  if (!approvalCovers(ctx, run, worktree, head)) return { threads: [], checks: accepted };
   const approval = events.findLastIndex((e) => e.from_state === "needs_human" && e.to_state === "merge" && (e.data as { gate?: unknown } | null)?.gate === "merge");
-  const { threads, checks } = acknowledgedBy(events, approval);
-  return { threads, checks: [...checks, ...accepted] };
+  return acknowledgedBy(events, approval);
 }
 
 /**

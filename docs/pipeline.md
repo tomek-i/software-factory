@@ -110,11 +110,12 @@ The issue writer runs only for `factory new`, and refine only for an issue triag
   The spec critic's cap always stops for you.
 - It gets one turn, has no shell and changes no code. It writes `round-N/settle.md` with one decision:
   - `ANOTHER_ROUND`: one more build, past the cap, with its instructions for the builder;
-  - `SEND_BACK`: back to an earlier stage, usually `refine`, with its instructions;
+  - `SEND_BACK`: back to refine, when the spec has to change, with its instructions;
   - `ACCEPT`: go on with what is open;
   - `HAND_TO_PERSON`: the run stops for you, with its reason added.
 - The engine checks the decision and applies it.
 - `ACCEPT` only covers failed checks that branch protection does not require, on the commit they failed on, with `merge.open_feedback: fix`.
+  - A check that runs again and fails again is a new failure, and an alert opened later cancels the acceptance.
   - It is refused for a failed quality gate, a confirmed finding (always critical or major), a conflict, an open review thread or an open code scanning alert. The run then stops for you.
   - What it accepted is listed in the PR under **Accepted as it stands**.
 - It gets at most 2 turns per loop in a run; the next stop there is yours.

@@ -118,7 +118,7 @@ export const verdictHeaderSchemas = {
   // What happens after a loop reached its cap or stalled. TO goes with SEND_BACK (the engine checks it).
   settle: z.object({
     DECISION: z.enum(["ANOTHER_ROUND", "SEND_BACK", "ACCEPT", "HAND_TO_PERSON"]),
-    TO: z.string().transform((s) => s.toLowerCase()).pipe(z.enum(["refine", "build", "review"])).optional(),
+    TO: z.string().transform((s) => s.toLowerCase()).pipe(z.enum(["refine"])).optional(),
   }),
   approver: z.object({ DECISION: z.enum(["PROCEED", "ESCALATE"]) }),
   // PLAN comes with a ## Plan json block (parseCapturePlan); SKIP when nothing visible can be shown.

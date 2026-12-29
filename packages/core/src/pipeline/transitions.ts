@@ -413,16 +413,15 @@ export class RunMachine {
   }
 
   /**
-   * The settler's other two moves out of a stopped loop: back to a stage before the builder's, as far
-   * as a human could send it, or (`to` the stage it is in) on with what it accepted. The loop
-   * counters stay, so the cap still binds when the run comes back.
+   * The settler's other two moves out of a stopped loop: back to the spec, or (`to` the stage it is
+   * in) on with what it accepted. The loop counters stay, so the cap still binds when the run comes back.
    */
   settle(runId: string, to: RunState, settled: Settled, options: { reason: string; owner?: string }): Run {
     const run = this.load(runId);
     const from = run.state;
     this.checkLease(run, to, options.owner);
     if (from !== settled.loop) throw new TransitionError(runId, from, to, [`the ${settled.loop} loop is not what stopped`]);
-    const allowed = settled.decision === "ACCEPT" ? from === "merge" && to === from : to !== "build" && sendBackTargets({ parked_from: from }).includes(to);
+    const allowed = settled.decision === "ACCEPT" ? from === "merge" && to === from : to === "refine";
     if (!allowed) throw new TransitionError(runId, from, to, [`the settler cannot move a run from ${from} to ${to}`]);
     this.checkSettlerRounds(run, to, settled.loop);
     return this.commit(run, to, {}, () => this.store.appendEvent(runId, from, to, options.reason, { settled }));

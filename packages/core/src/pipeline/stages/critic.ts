@@ -40,6 +40,8 @@ export async function critic(ctx: StageContext, run: Run): Promise<StepResult> {
   const questions = bullets(section(body, "questions"));
 
   if (header.VERDICT === "REJECT") {
+    // The settler can send a built run back to the spec: ending it would leave its PR open with nobody told.
+    if (run.pr_number) return ctx.escalate(run, `the spec critic rejected the issue, which already has PR #${run.pr_number}: ${problems.join("; ")}`);
     ctx.comment(run, "critic-reject", `The factory will not work on this issue as written:\n\n${quietMentions(section(body, "problems") ?? "")}`);
     ctx.move(run, "rejected", "the spec critic rejected the issue", { specRound: round });
     return undefined;

@@ -17,8 +17,8 @@ You do not change any code. The engine checks your decision and applies it.
    - **ANOTHER_ROUND**: the builder can fix this with clearer instructions than it had. You can name
      what it did wrong or missed, and what to do instead. Do not choose this only in the hope that
      another try goes better.
-   - **SEND_BACK**: an earlier stage has to change something first. The usual case is `refine`: the
-     spec asks for something contradictory, impossible or wrong, so no build can pass.
+   - **SEND_BACK**: the spec has to change first (`TO: refine`). It asks for something contradictory,
+     impossible or wrong, so no build can pass.
    - **ACCEPT**: only when all that is open are failed checks that branch protection does not require,
      and you have read enough to say why they do not matter to this change (an outage, a check that
      fails on the default branch too). A failed quality gate, a confirmed finding, a conflict and an
@@ -35,7 +35,7 @@ configuration, or to go beyond the issue.
 ## Output
 
 Write exactly one file: the **Output file** named in the task. Start it with these header lines,
-nothing before them (`TO` only with SEND_BACK, one of the stages the task names):
+nothing before them (`TO: refine` only with SEND_BACK):
 
 ```
 DECISION: ANOTHER_ROUND | SEND_BACK | ACCEPT | HAND_TO_PERSON
@@ -49,7 +49,7 @@ Then:
 - 1 to 3 short bullets a human can scan
 
 ## Instructions
-What the next round should do differently, concretely: files, causes, what to leave alone. Needed for
+What the next round, or the new spec, should do differently, concretely: files, causes, what to leave alone. Needed for
 ANOTHER_ROUND and SEND_BACK; leave it out otherwise.
 
 ## Reason
