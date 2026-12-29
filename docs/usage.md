@@ -164,10 +164,12 @@ What `factory health` counts, from this machine's database only:
 - **Rework:** the rounds the builder was sent back for, per built run: fix rounds, and re-syncs from the merge stage.
 - **Time to merge:** from the start of the run until it was done, for merged runs: the median, and the range the middle half falls in.
   Time spent waiting for you is part of it.
+  A PR you merged on GitHub counts from when the factory next looked.
 - **Cost per merged PR:** what the agents of the merged runs cost, divided by those runs.
   Runs that ended without a merge (failed, rejected, cancelled) are shown apart.
 - **Human overrides**, per gate in `auto` mode: how often you rejected a run at a gate the agent let it through, and how often you let one through that the agent held for you.
   Sending it back to an earlier stage agrees with the hold.
+  Only the merge gate has the first: at the others you decide only what the agent held.
   Holds for a hard rule, an untrusted author or open feedback on the PR are left out: the agent did not decide them.
 
 Runs still going on count in the total and in rework, and in the first-pass rate once they reached a PR.

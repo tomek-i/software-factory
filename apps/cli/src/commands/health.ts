@@ -29,7 +29,7 @@ export function formatHealth(report: HealthReport, style: Style): string {
     `  not merged:          ${ended ? `${usd(cost.endedUsd)} on ${ended} run${ended === 1 ? "" : "s"}` : "-"}`,
   ];
   if (report.overrides.length) {
-    const rows = report.overrides.map((o) => [o.gate, share(o.rejected, o.proceeded), share(o.approved, o.escalated)]);
+    const rows = report.overrides.map((o) => [o.gate, o.gate === "merge" ? share(o.rejected, o.proceeded) : "-", share(o.approved, o.escalated)]);
     const [header, ...body] = columns(["gate", "let through, you rejected", "held, you let through"], rows, 1);
     lines.push("", style.title("Where you overrode the agent"), `  ${style.detail(header!)}`, ...body.map((l) => `  ${l}`));
   }

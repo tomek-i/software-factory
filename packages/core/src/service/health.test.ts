@@ -11,14 +11,14 @@ function setup() {
   const store = new Store(":memory:");
   const project = store.upsertProject({ name: "demo", repo_path: "/repo" });
   /** A run that moved through `path`, a minute a move, started `start` minutes in. */
-  const run = (path: RunState[], options: { start?: number; cost?: number } = {}) => {
+  const run = (path: RunState[], options: { start?: number; cost?: number; data?: Partial<Record<number, object>> } = {}) => {
     const r = store.createRun({ project_id: project.id, title: "t", issue_number: 1 });
     // Replaces what createRun recorded.
     store.db.prepare("DELETE FROM run_events WHERE run_id = ?").run(r.id);
     const start = options.start ?? 0;
     store.db.prepare("UPDATE runs SET created_at = ?, state = ? WHERE id = ?").run(at(start), path.at(-1), r.id);
     path.forEach((to, i) => {
-      store.appendEvent(r.id, path[i - 1] ?? null, to, "moved");
+      store.appendEvent(r.id, path[i - 1] ?? null, to, "moved", options.data?.[i]);
       store.db.prepare("UPDATE run_events SET created_at = ? WHERE id = (SELECT MAX(id) FROM run_events)").run(at(start + i));
     });
     if (options.cost !== undefined) {
@@ -81,6 +81,21 @@ describe("healthReport", () => {
     expect(report().toMerge).toEqual({ medianMs: 30 * MINUTE, p25Ms: 20 * MINUTE, p75Ms: 40 * MINUTE });
   });
 
+  it("ends a merged run when it was done, not at a later cleanup's note, and counts one cancelled while it learned", () => {
+    const { run, report } = setup();
+    run([...MERGED, "done"], { cost: 1 });
+    expect(report().toMerge?.medianMs).toBe(9 * MINUTE);
+    run([...TO_PR, "merge", "learn", "cancelled"], { cost: 2 });
+    expect(report()).toMatchObject({ merged: 2, ended: 0, cost: { mergedUsd: 3, endedUsd: 0 }, toMerge: { medianMs: 8.5 * MINUTE } });
+  });
+
+  it("counts a PR merged on GitHub before its own stage as reached", () => {
+    const { run, report } = setup();
+    run(["intake", "triage", "build", "gate", "review", "needs_human", "done"]);
+    run(["intake", "triage", "build", "gate", "build", "gate", "needs_human", "done"]);
+    expect(report()).toMatchObject({ merged: 2, firstPass: { count: 1, of: 2 } });
+  });
+
   it("keeps the cost of merged runs apart from those that ended without one, and leaves out those going on", () => {
     const { run, report } = setup();
     run(MERGED, { cost: 4 });
@@ -118,10 +133,36 @@ describe("healthReport", () => {
 
   it("counts an approved merge, which goes back into the merge stage, as let through", () => {
     const { run, decide, report } = setup();
-    const id = run([...TO_PR, "merge", "needs_human", "merge"]);
+    const id = run([...TO_PR, "merge", "needs_human", "merge"], { data: { 9: { commit: "a".repeat(40) } } });
     decide(id, 8, "merge", "escalate", "system");
     decide(id, 9, "merge", "approve", "human");
     expect(report().overrides).toEqual([{ gate: "merge", proceeded: 0, rejected: 0, escalated: 1, approved: 1 }]);
+  });
+
+  it("does not count going back into the merge stage without approving a commit as let through", () => {
+    const { run, decide, report } = setup();
+    const id = run([...TO_PR, "merge", "needs_human", "merge", "needs_human", "rejected"]);
+    decide(id, 8, "merge", "escalate", "system");
+    decide(id, 9, "merge", "approve", "human");
+    decide(id, 10, "merge", "escalate", "system");
+    decide(id, 11, "merge", "reject", "human");
+    expect(report().overrides).toMatchObject([{ escalated: 2, approved: 0 }]);
+  });
+
+  it("counts a PR merged or closed on GitHub at the gate the run waited at", () => {
+    const { run, decide, report } = setup();
+    const merged = run(["intake", "triage", "build", "gate", "review", "needs_human", "done"]);
+    decide(merged, 5, "review", "escalate", "system");
+    decide(merged, 6, "merge", "approve", "human");
+    // The approver let an earlier commit through; the build after it is what the human closed.
+    const closed = run([...TO_PR, "merge", "build", "gate", "review", "needs_human", "cancelled"]);
+    decide(closed, 7, "merge", "proceed", "agent");
+    decide(closed, 11, "review", "escalate", "system");
+    decide(closed, 12, "merge", "reject", "human");
+    expect(report().overrides).toEqual([
+      { gate: "review", proceeded: 0, rejected: 0, escalated: 2, approved: 1 },
+      { gate: "merge", proceeded: 1, rejected: 0, escalated: 0, approved: 0 },
+    ]);
   });
 
   it("leaves out what the agent did not decide: other gate modes, hard rules, untrusted authors, escalations outside a gate", () => {
@@ -132,15 +173,16 @@ describe("healthReport", () => {
       decide(id, 3, "triage", "approve", "human", mode);
     }
     decide(id, 3, "triage", "proceed", "system", "always");
+    // No agent decides at the PR gate, though it records one in auto mode.
+    decide(id, 3, "pr", "proceed", "agent");
     decide(id, 3, "escalation", "approve", "human", "human");
     expect(report().overrides).toEqual([]);
   });
 
   it("leaves out a merge held for open feedback on the PR, but not one the approver held", () => {
-    const { store, run, decide, report } = setup();
+    const { run, decide, report } = setup();
     const held = (data?: object) => {
-      const id = run([...TO_PR, "merge", "needs_human", "merge"]);
-      if (data) store.db.prepare("UPDATE run_events SET data = ? WHERE run_id = ? AND to_state = 'needs_human'").run(JSON.stringify(data), id);
+      const id = run([...TO_PR, "merge", "needs_human", "merge"], { data: { 8: data ?? {}, 9: { commit: "a".repeat(40) } } });
       decide(id, 8, "merge", "escalate", "system");
       decide(id, 9, "merge", "approve", "human");
     };

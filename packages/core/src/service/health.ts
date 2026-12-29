@@ -1,4 +1,4 @@
-import { STAGES, type Gate, type RunState, type Stage } from "@factory/shared";
+import { isTerminal, STAGES, type Gate, type RunState, type Stage } from "@factory/shared";
 import type { Decision, Project, RunEvent, Store } from "../store/store.js";
 import { median, quantile } from "../util/stats.js";
 
@@ -18,9 +18,9 @@ export interface HealthReport {
   /** Runs started at or after this time, when given. */
   since?: string;
   runs: number;
-  /** `done`: its PR was merged. */
+  /** Its PR was merged, even when the run was cancelled while it learned from it. */
   merged: number;
-  /** Failed, rejected or cancelled. */
+  /** Failed, rejected or cancelled without a merge. */
   ended: number;
   /**
    * Of the runs that were built and then reached a PR or ended (`of`), those that reached the PR
@@ -28,7 +28,7 @@ export interface HealthReport {
    */
   firstPass: { count: number; of: number };
   overrides: GateOverrides[];
-  /** From the start of a run to its end in `done`, for the merged runs; unset without any. */
+  /** From the start of a run until it was done, for the merged runs; unset without any. */
   toMerge?: { medianMs: number; p25Ms: number; p75Ms: number };
   /** Agent cost of the merged runs, and of the ones that ended without a merge. */
   cost: { mergedUsd: number; endedUsd: number };
@@ -54,12 +54,13 @@ export function healthReport(store: Store, project: Project, options: { since?: 
   for (const run of runs) {
     const events = store.listEvents(run.id);
     const cost = store.listAgentRuns(run.id).reduce((sum, a) => sum + (a.cost_usd ?? 0), 0);
-    const over = run.state === "failed" || run.state === "rejected" || run.state === "cancelled";
-    if (run.state === "done") {
+    // The first move into it: a cleanup later adds notes to a finished run, from `done` to `done`.
+    const merged = events.find((e) => e.to_state === "done") ?? events.find((e) => e.to_state === "learn");
+    const over = !merged && isTerminal(run.state);
+    if (merged) {
       report.merged++;
       report.cost.mergedUsd += cost;
-      const done = events.findLast((e) => e.to_state === "done");
-      if (done) times.push(Date.parse(done.created_at) - Date.parse(run.created_at));
+      times.push(Date.parse(merged.created_at) - Date.parse(run.created_at));
     } else if (over) {
       report.ended++;
       report.cost.endedUsd += cost;
@@ -70,7 +71,7 @@ export function healthReport(store: Store, project: Project, options: { since?: 
       report.rework.fixRounds += builder.fixRounds;
       report.rework.resyncs += builder.resyncs;
       // One still on its way to its PR has not passed or failed yet.
-      if (builder.reachedPr || over || run.state === "done") report.firstPass.of++;
+      if (builder.reachedPr || over) report.firstPass.of++;
       if (builder.firstPass) report.firstPass.count++;
     }
     countOverrides(gates, store.listDecisions(run.id), events);
@@ -98,7 +99,8 @@ function builderRounds(events: RunEvent[]) {
       }
       handedOver = false;
     } else if (to === "gate") handedOver = true;
-    else if (to === "pr" && !found.reachedPr) {
+    // A draft PR is there from the first hand-over, so a human can merge it before the `pr` stage.
+    else if ((to === "pr" || to === "done") && !found.reachedPr) {
       found.reachedPr = true;
       found.firstPass = found.fixRounds + found.resyncs === 0;
     }
@@ -107,24 +109,37 @@ function builderRounds(events: RunEvent[]) {
   return found;
 }
 
-/** Each agent decision at a gate against the next decision there, when a human made that one. */
+/** The gates where a human's decision can follow an agent's: at `pr` no agent decides, whatever its mode. */
+const JUDGED: readonly string[] = ["triage", "critic", "review", "merge"] satisfies Gate[];
+
+/**
+ * Each agent decision at a gate against what a human did next. A hold is compared with where the run
+ * went from there, which is also what a merge or a close on GitHub decides, whatever gate it waited at.
+ */
 function countOverrides(gates: Map<Gate, GateOverrides>, decisions: Decision[], events: RunEvent[]): void {
   for (const [i, decision] of decisions.entries()) {
     const { gate } = decision;
-    if (gate === "escalation" || !byAgent(decision, events)) continue;
+    if (gate === "escalation" || !JUDGED.includes(gate) || !byAgent(decision, events)) continue;
     const row = gates.get(gate) ?? { gate, proceeded: 0, rejected: 0, escalated: 0, approved: 0 };
-    const next = decisions.slice(i + 1).find((d) => d.gate === gate);
-    const human = next?.actor === "human" ? next : undefined;
     if (decision.outcome === "proceed") {
       row.proceeded++;
-      if (human?.outcome === "reject") row.rejected++;
+      if (gate === "merge" && rejectedMerge(decision, decisions.slice(i + 1), events)) row.rejected++;
     } else {
-      if (!human) continue;
+      const parked = events.findIndex((e) => e.created_at >= decision.created_at && e.to_state === "needs_human");
+      const answer = parked < 0 ? undefined : events.slice(parked + 1).find((e) => e.from_state === "needs_human" && e.to_state !== "needs_human");
+      if (!answer) continue;
       row.escalated++;
-      if (letThrough(human, gate, events)) row.approved++;
+      if (letThrough(answer, gate)) row.approved++;
     }
     gates.set(gate, row);
   }
+}
+
+/** The human ended the run at the merge the agent let through, unless the change was built again since. */
+function rejectedMerge(proceed: Decision, later: Decision[], events: RunEvent[]): boolean {
+  const next = later.find((d) => d.gate === "merge");
+  if (next?.actor !== "human" || next.outcome !== "reject") return false;
+  return !events.some((e) => e.to_state === "build" && e.created_at >= proceed.created_at && e.created_at <= next.created_at);
 }
 
 // As resolveGate and the triage and critic stages word them.
@@ -141,12 +156,11 @@ function byAgent(decision: Decision, events: RunEvent[]): boolean {
   return !(parked?.data as { openFeedback?: unknown } | null | undefined)?.openFeedback;
 }
 
-/** A human who sends the run back to an earlier stage is recorded as approving too, but agrees with the hold. */
-function letThrough(human: Decision, gate: Gate, events: RunEvent[]): boolean {
-  if (human.outcome !== "approve") return false;
-  const move = events.find((e) => e.created_at >= human.created_at && e.from_state === "needs_human");
-  const [to, at] = [STAGES.indexOf(move?.to_state as Stage), STAGES.indexOf(gate as Stage)];
-  if (!move || to < 0 || at < 0) return true;
-  // Approving the merge gate goes back into the merge stage; every other gate's goes past it.
-  return gate === "merge" ? to >= at : to > at;
+/** Whether the human let the run on from `gate`: ending it, or sending it back to an earlier stage, agrees with the hold. */
+function letThrough(answer: RunEvent, gate: Gate): boolean {
+  const to = answer.to_state;
+  if (to === "done") return true;
+  // Approving goes back into the merge stage; so does `factory resume --to merge`, which approves nothing and names no commit.
+  if (gate === "merge") return to === "merge" && typeof (answer.data as { commit?: unknown } | null)?.commit === "string";
+  return STAGES.indexOf(to as Stage) > STAGES.indexOf(gate as Stage);
 }
