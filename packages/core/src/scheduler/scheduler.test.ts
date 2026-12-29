@@ -377,6 +377,22 @@ describe("Scheduler: recovery", () => {
     return run;
   }
 
+  it("continues runs updated in the same millisecond by issue number", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const shop = project("shop");
+      for (const issue of [1, 2, 3]) stuck(shop, issue, "build");
+      const t = scheduler([shop]);
+
+      t.s.tick();
+
+      expect(t.issues()).toEqual([1, 2, 3].slice(0, t.drives.length));
+      expect(t.drives.length).toBeGreaterThan(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("continues a run whose worker died once its lease expired, but not one a live worker holds", () => {
     const shop = project("shop");
     const dead = stuck(shop, 1, "build", { owner: "cli-1", ttlMs: -1 });
