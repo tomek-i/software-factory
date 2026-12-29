@@ -1,6 +1,7 @@
 import type { FactoryConfig } from "@factory/shared";
 import type { PromptRole, RunSoFar } from "../agents/prompts.js";
 import type { Run, Store } from "../store/store.js";
+import { budgetLimits } from "./budget.js";
 
 /** What the agents of a run have cost so far, in USD. A turn with no recorded cost counts as nothing. */
 export function runCost(store: Store, runId: string): number {
@@ -56,5 +57,7 @@ export function runSoFar(store: Store, config: FactoryConfig, runId: string, tur
   const run = store.getRun(runId);
   if (!run) throw new Error(`run ${runId} not found`);
   const round = roundLine(run, config.loops, turn);
-  return { costUsd: runCost(store, runId), ...(round ? { round } : {}) };
+  // With what a human raised it to for this run, as the check before the turn reads it.
+  const budgetUsd = budgetLimits(config, store.listEvents(runId)).run_usd;
+  return { costUsd: runCost(store, runId), ...(round ? { round } : {}), ...(budgetUsd !== undefined ? { budgetUsd } : {}) };
 }

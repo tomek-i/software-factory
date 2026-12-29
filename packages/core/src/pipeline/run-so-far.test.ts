@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { factoryConfigSchema } from "@factory/shared";
 import { Store } from "../store/store.js";
 import { roundLine, runCost, runSoFar } from "./run-so-far.js";
+import { RunMachine } from "./transitions.js";
 
 const config = factoryConfigSchema.parse({ version: 1, loops: { max_build_iterations: 5, max_review_rounds: 3, max_critic_rounds: 2, max_resyncs: 4 } });
 const counters = { round: 0, build_iterations: 0, review_rounds: 0, critic_rounds: 0, resync_rounds: 0 };
@@ -62,5 +63,19 @@ describe("runSoFar", () => {
       round: "You are working towards build round 3. Loops used so far: quality gate attempt 2 of at most 5.",
     });
     expect(runSoFar(store, config, run.id, "triage")).toEqual({ costUsd: 3.25 });
+  });
+
+  it("gives the run's budget from the config, or what a human raised it to for this run", () => {
+    const store = new Store(":memory:");
+    const project = store.upsertProject({ name: "demo", repo_path: "/repo" });
+    const run = store.createRun({ project_id: project.id, title: "t", issue_number: 1 });
+    const budgeted = factoryConfigSchema.parse({ version: 1, budget: { run_usd: 10 } });
+
+    expect(runSoFar(store, config, run.id, "builder")).not.toHaveProperty("budgetUsd");
+    expect(runSoFar(store, budgeted, run.id, "builder").budgetUsd).toBe(10);
+
+    store.writeState(run.id, "needs_human", { parked_from: "build" });
+    new RunMachine(store, budgeted).resume(run.id, "build", { comment: "go on", data: { raisedBudget: { run_usd: 25 } } });
+    expect(runSoFar(store, budgeted, run.id, "builder").budgetUsd).toBe(25);
   });
 });
