@@ -207,13 +207,30 @@ Whose issues and comments count as the spec. See [Trust](trust.md).
   Every started run counts, cancelled and rejected ones included.
   When it holds queued issues back, `factory status`, `factory issues`, `factory work` and the web app (header, Inbox and Backlog) say so, and when the next one can start.
   See [Its limits](runs.md#its-limits).
-- `poll_interval_sec` is accepted but not used yet.
+- `poll_interval_sec` (default 120, at least 30): how often `factory work` and `factory serve` sync each project with GitHub.
+  Each time they sync the issues, finish runs whose PR or issue was closed there, and send back to triage the runs whose questions were answered on the issue.
+  See [Syncing with GitHub](runs.md#syncing-with-github).
 
 ### Status labels
 
 - With `github.status_labels: true`, the factory mirrors a run's status onto its issue as labels.
 - The labels are `factory`, `factory:in-progress`, `factory:needs-info`, `factory:needs-human` and `factory:unsafe`.
 - `github.label_prefix` sets the prefix (default `factory`).
+- A run in a working stage (intake to learn) puts `factory` and `factory:in-progress` on its issue.
+- A run waiting for its author's answers puts `factory` and `factory:needs-info` on it.
+- A run waiting for a human puts `factory` and `factory:needs-human` on it.
+- A run started with `--unsafe` adds `factory:unsafe` until it finishes.
+- Only one status shows at a time: each change removes the factory's other status labels.
+- A finished run (done, rejected, failed or cancelled) has all five removed.
+- The labels are set when a drive starts or continues a run, on every move after that, and after a human's approve, resume, answer, reject, dismiss or cancel.
+  A run that reconcile finishes, because its PR or issue was closed or merged on GitHub, has them removed too.
+- A queued issue with no run yet gets no label.
+- Whether they are on, and the prefix, are read from the config on the default branch.
+- The issue's other labels are never touched.
+- Setting a label is best effort: a failure, such as a label `factory init` has not created, only warns.
+  A drive shows the warning as an event on the run; the CLI prints it after the action.
+  The run moves exactly as it would without labels.
+- With `status_labels` off, the factory sets and removes no label at all.
 - They are display-only and never read as input.
   Work is picked locally, never from GitHub labels, so nobody on GitHub can feed issues into your factory.
 - `factory init --labels` turns them on and creates the labels.

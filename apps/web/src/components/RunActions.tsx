@@ -2,7 +2,7 @@ import type { RunState } from "@factory/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Check, ListChecks, TriangleAlert, Undo2, Wallet, Wrench, X } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
-import { api, DISMISS_REASONS, type CodeScanningAlert, type DismissReason, type RunChecks, type RunRow } from "../lib/api";
+import { api, DISMISS_REASONS, type CodeScanningAlert, type Continuation, type DismissReason, type RunChecks, type RunRow } from "../lib/api";
 import { COSTLY_TARGETS, failureMessage, TARGET_HELP, webLink } from "../lib/failure";
 import { Button } from "./ui/button";
 import { Input, Select, Textarea } from "./ui/input";
@@ -27,6 +27,9 @@ const DONE: Record<Exclude<Mode, "checks">, (to: RunState | "") => string> = {
   cancel: () => "Cancelled.",
 };
 
+/** Said after a decision on a paused run: the decision is recorded, but nothing drives the run yet. */
+export const STAYS_PAUSED = "It stays paused: the worker takes it up once you continue it.";
+
 /**
  * The decisions on a run waiting for a human: approve or reject at a gate, raise the budget of a run
  * that stopped at it, send it back to a stage (with the failure it waits on, if any), dismiss a
@@ -49,7 +52,7 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
   // Every limit that stopped a run at its budget: raising only one would stop it again at once.
   const reached = run.state === "needs_human" && !run.waitingGate && run.budgetReached ? [run.budgetReached, ...(run.budgetReached.also ? [run.budgetReached.also] : [])] : [];
   const act = useMutation({
-    mutationFn: (m: Exclude<Mode, "checks">) => {
+    mutationFn: async (m: Exclude<Mode, "checks">): Promise<{ continuation?: Continuation }> => {
       if (m === "approve") return api.approve(run, message.trim() || undefined);
       if (m === "budget") {
         const raise = (limit: "run" | "round") => (reached.some((r) => r.limit === limit) ? Number(budget[limit]) : undefined);
@@ -59,10 +62,10 @@ export function RunActions({ run, warn = false, onDone }: { run: RunRow; warn?: 
       if (m === "resume") return api.resume(run, to as RunState, message, resetLoops);
       return api.cancel(run, message.trim() || undefined);
     },
-    onSuccess: (_data, m) => {
+    onSuccess: (data, m) => {
       setMode(undefined);
       setMessage("");
-      onDone?.(DONE[m](to));
+      onDone?.(data.continuation === "paused" ? `${DONE[m](to)} ${STAYS_PAUSED}` : DONE[m](to));
       return queryClient.invalidateQueries();
     },
   });
@@ -366,7 +369,7 @@ function DismissForm({ run, alert, onCancel, onDone }: { run: RunRow; alert: Cod
     onSuccess: (result) => {
       onDone(
         result.continued
-          ? `Dismissed alert #${alert.number}. ${result.check} passes now, so the run goes back to merge.`
+          ? `Dismissed alert #${alert.number}. ${result.check} passes now, so the run goes back to merge.${result.continuation === "paused" ? ` ${STAYS_PAUSED}` : ""}`
           : `Dismissed alert #${alert.number}. Still failing: ${result.failing.join(", ")}. The run keeps waiting.`,
       );
       return queryClient.invalidateQueries();

@@ -15,6 +15,8 @@ describe("Scheduler with the real driveIssue", () => {
       projects: () => [{ path: s.root, name: "demo", added_at: "t" }],
       open: () => ctx,
       fetchIssue: () => {},
+      syncIssues: () => ({ open: 0, closed: 0 }),
+      reconcile: () => [],
       env: s.fake.env,
       github: () => s.github,
       onEvent: (e) => {

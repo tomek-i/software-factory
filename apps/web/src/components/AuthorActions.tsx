@@ -11,6 +11,7 @@ type Mode = "answer" | "retriage" | "cancel";
 const next = (continuation: Continuation, issue: number | null): string =>
   ({
     ready: "Triage runs again shortly.",
+    paused: "It is paused: triage runs again once you continue it.",
     not_queued: "Triage runs again once the issue is queued.",
     unsafe: `It was started with --unsafe, so the worker leaves it: continue it with \`factory run ${issue}\`.`,
     ended: "",

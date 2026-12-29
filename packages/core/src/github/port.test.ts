@@ -381,6 +381,27 @@ describe("ghPort", () => {
     expect(() => ghPort(project, noId.run).findComment(3, "x")).toThrow(/without its id/);
   });
 
+  it("lists an issue's comments with their authors, marking the factory's own", () => {
+    const { calls, run } = fakeGh(
+      JSON.stringify({
+        comments: [
+          { author: { login: "factory-bot" }, body: "<!-- factory:r1:questions -->\nWhich format?", createdAt: "2026-01-01T10:00:00Z" },
+          { author: { login: "alice" }, body: "CSV please", createdAt: "2026-01-01T11:00:00Z" },
+          { author: null, body: "  <!-- factory:refine -->\nspec", createdAt: "2026-01-01T12:00:00Z" },
+        ],
+      }),
+    );
+    expect(ghPort(project, run).issueComments(3)).toEqual([
+      { author: "factory-bot", body: "<!-- factory:r1:questions -->\nWhich format?", createdAt: "2026-01-01T10:00:00Z", factory: true },
+      { author: "alice", body: "CSV please", createdAt: "2026-01-01T11:00:00Z", factory: false },
+      { author: "ghost", body: "  <!-- factory:refine -->\nspec", createdAt: "2026-01-01T12:00:00Z", factory: true },
+    ]);
+    expect(calls[0]).toEqual(["issue", "view", "3", "-R", "o/r", "--json", "comments"]);
+    expect(() => ghPort(project, fakeGh("nope").run).issueComments(3)).toThrow(/unexpected output/);
+    const noDate = fakeGh(JSON.stringify({ comments: [{ author: { login: "alice" }, body: "x", createdAt: "soon" }] }));
+    expect(() => ghPort(project, noDate.run).issueComments(3)).toThrow(/unexpected comment/);
+  });
+
   it("edits a comment through the API, sending the body from a file it removes afterwards", () => {
     let sent = "";
     const calls: string[][] = [];
@@ -458,6 +479,15 @@ describe("ghPort", () => {
     expect(calls[0]!.slice(0, -1)).toEqual(["issue", "edit", "3", "-R", "o/r", "--body-file"]);
     expect(sent).toBe("- [x] one\n");
     expect(existsSync(calls[0]!.at(-1)!)).toBe(false);
+  });
+
+  it("adds and removes an issue's labels in one edit, each label its own argument", () => {
+    const gh = fakeGh("");
+    ghPort(project, gh.run).setIssueLabels(3, { add: ["factory", "factory:in-progress"], remove: ["factory:needs info"] });
+    expect(gh.calls).toEqual([["issue", "edit", "3", "-R", "o/r", "--add-label", "factory", "--add-label", "factory:in-progress", "--remove-label", "factory:needs info"]]);
+    ghPort(project, gh.run).setIssueLabels(3, { add: [], remove: [] });
+    expect(gh.calls).toHaveLength(1);
+    expect(() => ghPort(project, fakeGh("", 1).run).setIssueLabels(3, { add: ["factory"], remove: [] })).toThrow(/gh issue edit failed: boom/);
   });
 
   it("marks factory comments", () => {

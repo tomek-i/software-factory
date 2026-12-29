@@ -6,7 +6,7 @@ import type { Run } from "../store/store.js";
 import { CLEANUP_MARKER, cleanupFinishedRun, describeCleanup } from "./cleanup.js";
 import { build } from "./stages/build.js";
 import { capture } from "./stages/capture.js";
-import { StageContext, type DriveOutcome, type DriverDeps, type StepResult } from "./stages/context.js";
+import { RunPausedError, StageContext, type DriveOutcome, type DriverDeps, type StepResult } from "./stages/context.js";
 import { critic } from "./stages/critic.js";
 import { gate } from "./stages/gate.js";
 import { learn, learnerTurn, skipLessons } from "./stages/learn.js";
@@ -29,6 +29,7 @@ export {
   RUNS_DIR,
   waitingCommit,
 } from "./shared.js";
+export { RunPausedError } from "./stages/context.js";
 export type { DriveOutcome, DriverDeps } from "./stages/context.js";
 export { blockingFindings, diffLines, refutedFindings, reviewNotes, verifyProblems, type BlockingFinding, type DiffLines, type LensReview, type ReviewNotes } from "./reviews.js";
 
@@ -46,7 +47,7 @@ const ACTIVE: RunState[] = ["intake", "triage", "refine", "critic", "build", "ga
 export class PipelineDriver {
   /** What the stages work with: this driver's ports, its run machine and the helpers they share. */
   private readonly ctx: StageContext;
-  /** Aborted when the run being driven is cancelled or this worker loses its lease. */
+  /** Aborted when the run being driven is cancelled or paused, or this worker loses its lease. */
   private signal?: AbortSignal;
 
   constructor(private readonly deps: DriverDeps) {
@@ -87,8 +88,8 @@ export class PipelineDriver {
     }
     this.closeOrphanedAgents(runId);
 
-    // Watch the run while a stage works on it: a human may cancel it from another process, or
-    // this worker may lose its lease. Either way the running agent or check must stop now, not
+    // Watch the run while a stage works on it: a human may cancel or pause it from another process,
+    // or this worker may lose its lease. Either way the running agent or check must stop now, not
     // when it finishes on its own.
     const controller = new AbortController();
     this.signal = controller.signal;
@@ -96,6 +97,8 @@ export class PipelineDriver {
     const watch = setInterval(() => {
       const run = store.getRun(runId);
       if (!run || isTerminal(run.state) || run.lease_owner !== owner) return controller.abort();
+      // The reason tells the stages it was a pause, so they leave the run where it is.
+      if (run.paused_at !== null) return controller.abort(new RunPausedError(runId));
       if (Date.now() - renewedAt >= LEASE_RENEW_MS) {
         if (!store.acquireLease(runId, owner, LEASE_TTL_MS)) return controller.abort();
         renewedAt = Date.now();
@@ -109,12 +112,16 @@ export class PipelineDriver {
         if (run.state === "needs_human" || run.state === "needs_info") {
           return { kind: "parked", state: run.state, reason: this.ctx.lastReason(run.id) };
         }
+        if (run.paused_at !== null) return this.ctx.stopPaused(run);
         let outcome: StepResult;
         try {
           outcome = await this.step(run);
         } catch (err) {
-          outcome = this.onError(runId, run.state, err);
+          // A killed check or a refused move after a pause is not an error: the run stays where it is.
+          outcome = err instanceof RunPausedError || this.ctx.paused(runId) ? this.ctx.stopPaused(run) : this.onError(runId, run.state, err);
         }
+        // A stage that stopped on the aborted signal stopped for the pause: marked so, the scheduler waits for the unpause, not a cooldown.
+        if (outcome?.kind === "stopped" && !outcome.paused && this.ctx.paused(runId)) outcome = this.ctx.stopPaused(run);
         if (outcome) return outcome;
       }
     } finally {
