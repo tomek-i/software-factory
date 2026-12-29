@@ -7,7 +7,7 @@ import { Leftover } from "../components/Cleanup";
 import { OpenFeedback } from "../components/OpenFeedback";
 import { PauseRun } from "../components/PauseRun";
 import { RunActions } from "../components/RunActions";
-import { CheckSlotBadge, PausedBadge, StateBadge } from "../components/StateBadge";
+import { CheckSlotBadge, MergeSlotBadge, PausedBadge, StateBadge } from "../components/StateBadge";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader } from "../components/ui/card";
@@ -172,6 +172,7 @@ function RunPage({ project, id }: { project: string; id: string }) {
               <StateBadge state={run.state} />
               {run.pausedAt && <PausedBadge since={run.pausedAt} />}
               {run.checkSlot && <CheckSlotBadge since={run.checkSlot.since} />}
+              {run.mergeSlot && <MergeSlotBadge {...run.mergeSlot} />}
               <code className="font-mono">{run.id}</code>
               <span>{run.projectName}</span>
               <span>{rounds(run)}</span>

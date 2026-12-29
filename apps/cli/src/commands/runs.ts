@@ -11,6 +11,7 @@ import {
   findRun,
   heldStartLimit,
   isPaused,
+  mergeSlotText,
   pauseRun,
   raisedText,
   reconcileAndSweep,
@@ -284,6 +285,7 @@ function waitingCell(run: Run, waiting: Waiting): string {
     waiting.budgetReached ? `${waiting.budgetReached.limit === "run" ? "budget" : "round budget"} reached` : undefined,
     waiting.issueClosed ? "issue closed" : undefined,
     waiting.checkSlot ? "waiting for a check slot" : undefined,
+    waiting.mergeSlot ? mergeSlotText(waiting.mergeSlot) : undefined,
   ]
     .filter(Boolean)
     .join(", ");

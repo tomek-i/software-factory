@@ -39,10 +39,14 @@ export function registryPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(factoryDataDir(env), "projects.json");
 }
 
-/** Whether two paths name the same repo: separators and `..` normalised, case ignored on Windows. */
+/** A repo's path in the one form two spellings of it share: separators and `..` normalised, case ignored on Windows. */
+export function projectPathKey(path: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+}
+
+/** Whether two paths name the same repo. */
 export function sameProjectPath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
-  const key = (p: string) => (platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
-  return key(a) === key(b);
+  return projectPathKey(a, platform) === projectPathKey(b, platform);
 }
 
 export function projectStatus(path: string): ProjectStatus {

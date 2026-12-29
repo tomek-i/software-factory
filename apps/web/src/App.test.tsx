@@ -1136,6 +1136,16 @@ describe("run details", () => {
     await user.click(screen.getByRole("link", { name: /Waiting/ }));
     expect(await screen.findByText("waiting for a check slot (3 min ago)")).toBeTruthy();
   });
+
+  it("says which issue a run in the merge stage merges after, in the list and its details", async () => {
+    server.runs = [runRow({ id: "run-1", title: "Second", state: "merge", waitingGate: null, mergeSlot: { since: new Date(Date.now() - 3 * 60_000).toISOString(), after: 11 } })];
+    renderAt("/runs");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText("waiting to merge after #11 (3 min ago)")).toBeTruthy();
+    await user.click(screen.getByRole("link", { name: /Second/ }));
+    expect(await screen.findByText("waiting to merge after #11 (3 min ago)")).toBeTruthy();
+  });
 });
 
 describe("backlog", () => {

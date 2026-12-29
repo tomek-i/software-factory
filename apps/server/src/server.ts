@@ -130,6 +130,8 @@ export interface RunRow {
   issueClosed?: { pr: number };
   /** At the quality gate, waiting for a check slot: every one on the machine is taken. */
   checkSlot?: { since: string };
+  /** In the merge stage, waiting for another run of its project to merge: the issue right before it. */
+  mergeSlot?: { since: string; after?: number };
   /** When a person paused it (`factory pause`, or Pause here); no worker drives it until it is continued. */
   pausedAt?: string;
 }
@@ -245,6 +247,7 @@ function rowOf(key: string, ctx: ProjectContext, run: Run, now: string): RunRow 
     ...(waiting.failure ? { failure: redactFailure(waiting.failure, redact) } : {}),
     ...(waiting.issueClosed ? { issueClosed: waiting.issueClosed } : {}),
     ...(waiting.checkSlot ? { checkSlot: waiting.checkSlot } : {}),
+    ...(waiting.mergeSlot ? { mergeSlot: waiting.mergeSlot } : {}),
     ...(isPaused(run) ? { pausedAt: run.paused_at! } : {}),
   };
 }

@@ -24,20 +24,46 @@ import {
 import { gateFingerprint, resyncFingerprint } from "../fingerprint.js";
 import { resolveGate, type GateInput } from "../gates.js";
 import { changeReport } from "../hard-rules.js";
+import { mergeSlotDir, takeMergeSlot } from "../merge-slot.js";
 import { bullets, pause, readValid, reviewPath, runEvidence, section, verdictPath } from "../shared.js";
 import { isFactoryNote } from "../reviews.js";
 import { answerThreads, postThreadAnswers, reopenedThreads } from "../threads.js";
 import type { StageContext, StepResult } from "./context.js";
 
 /**
- * Merge the run's PR: bring the branch up to date with the default branch, run the quality gate
+ * Merge the run's PR, one run of the project at a time: whoever merges second re-syncs with what the
+ * first merged. The slot is held until this step ends, however it ends, so a run that waits for a
+ * human at the merge gate has given it back and takes it again once approved.
+ */
+export async function merge(ctx: StageContext, run: Run): Promise<StepResult> {
+  const slot = await takeMergeSlot({
+    dir: mergeSlotDir(ctx.deps.project.repo_path),
+    runId: run.id,
+    issue: run.issue_number,
+    readyAt: ctx.deps.store.listEvents(run.id).findLast((e) => e.to_state === "merge")?.created_at ?? run.updated_at,
+    signal: ctx.signal,
+    onWait: (after) => ctx.info(run, after === undefined ? "waiting to merge" : `waiting to merge after #${after}`),
+  });
+  if (!slot) {
+    if (ctx.load(run.id).state !== run.state) return undefined; // cancelled while it waited
+    return { kind: "stopped", state: run.state, reason: "this worker lost the run while waiting to merge" };
+  }
+  try {
+    return await mergeInTurn(ctx, run);
+  } finally {
+    slot.release();
+  }
+}
+
+/**
+ * Bring the branch up to date with the default branch, run the quality gate
  * again if that changed it, wait for the PR's required checks, look at its open review threads and
  * failed optional checks, decide the merge gate, then read the checks and the open feedback once
  * more and merge exactly the commit that passed. A conflict, a failing gate or open feedback in
  * `merge.open_feedback: fix` goes back to the builder, which costs a re-sync round
  * (loops.max_resyncs), not a review round.
  */
-export async function merge(ctx: StageContext, run: Run): Promise<StepResult> {
+async function mergeInTurn(ctx: StageContext, run: Run): Promise<StepResult> {
   const { github, config } = ctx.deps;
   const number = run.pr_number;
   if (number === null) return ctx.escalate(run, "the run has no pull request to merge");

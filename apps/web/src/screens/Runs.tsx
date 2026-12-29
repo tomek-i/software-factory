@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { CleanupRuns } from "../components/Cleanup";
 import { PauseRun } from "../components/PauseRun";
-import { CheckSlotBadge, PausedBadge, StateBadge } from "../components/StateBadge";
+import { CheckSlotBadge, MergeSlotBadge, PausedBadge, StateBadge } from "../components/StateBadge";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
@@ -63,6 +63,7 @@ export function Runs() {
                         {run.held && <span className="size-2 animate-pulse rounded-full bg-sky-500" title="A worker is driving it" aria-label="working" />}
                         {run.pausedAt && <PausedBadge since={run.pausedAt} />}
                         {run.checkSlot && <CheckSlotBadge since={run.checkSlot.since} />}
+                        {run.mergeSlot && <MergeSlotBadge {...run.mergeSlot} />}
                       </div>
                     </TableCell>
                     <TableCell className="max-w-md xl:max-w-xl 2xl:max-w-3xl">

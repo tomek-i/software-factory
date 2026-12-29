@@ -53,7 +53,7 @@ export interface CheckSlot {
 export const CHECK_SLOT_LEASE_MS = 60_000;
 const POLL_MS = 1_000;
 // Windows refuses a file for a moment while it is deleted or scanned; far longer is a permission problem.
-const BUSY_LIMIT_MS = 30_000;
+export const BUSY_LIMIT_MS = 30_000;
 // Windows reports a file that is being deleted or scanned as EPERM/EACCES/EBUSY for a moment.
 const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
 
@@ -99,7 +99,7 @@ export async function takeCheckSlot(options: CheckSlotOptions = {}): Promise<Che
 }
 
 /** "taken", "held" by someone else, or the error code of a file that could not be created just now. */
-function tryTake(file: string, content: string, leaseMs: number): string {
+export function tryTake(file: string, content: string, leaseMs: number): string {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       writeFileSync(file, content, { flag: "wx" });
@@ -152,7 +152,8 @@ function tokenOf(file: string): string | undefined {
   }
 }
 
-function held(file: string, token: string, leaseMs: number, waited: boolean): CheckSlot {
+/** Renews the lease until it is released. Also holds a project's merge slot (`pipeline/merge-slot.ts`), as `tryTake` takes it. */
+export function held(file: string, token: string, leaseMs: number, waited: boolean): CheckSlot {
   const renew = setInterval(
     () => {
       // Only our own slot: one taken over after a stall belongs to someone else now.

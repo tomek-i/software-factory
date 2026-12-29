@@ -1,11 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHECK_SLOT_WAIT_FILE, runCommand, runDirOf, Store, type CommandRunner } from "@factory/core";
+import { CHECK_SLOT_WAIT_FILE, mergeSlotDir, runCommand, runDirOf, Store, takeMergeSlot, type CommandRunner } from "@factory/core";
 import { reviewsPass } from "../../../../packages/core/test/helpers.js";
 import { BUILD, ESC, fakeGh, github, setup, strip, TRIAGE } from "../../test/runs-setup.js";
 import { createStyle, styleFor, type Style } from "../style.js";
 import { runLogs, runRun, runStatus } from "./runs.js";
+import { runShow } from "./show.js";
 
 describe("factory run", () => {
   it("refreshes a synced issue that is not queued yet, queues it, then runs it", async () => {
@@ -78,6 +79,27 @@ describe("factory run", () => {
     writeFileSync(join(runDirOf(dir, id), CHECK_SLOT_WAIT_FILE), JSON.stringify({ since: new Date().toISOString(), pid: process.pid }));
 
     expect(runStatus(dir, {}, { github })).toMatch(/12-[\w-]+\s+#12\s+gate\s+b1 r1\s+\$0\.21\s+waiting for a check slot$/m);
+  });
+
+  it("says which issue a run in the merge stage merges after, in the status and its details", async () => {
+    const { run, queue, dir } = setup([{ output: TRIAGE }, BUILD, ...reviewsPass()]);
+    queue();
+    await run();
+    const store = new Store(join(dir, ".factory", "factory.db"));
+    const { id } = store.listRuns({})[0]!;
+    const { repo_path } = store.listProjects()[0]!;
+    store.writeState(id, "merge", { waiting_gate: null });
+    store.close();
+    const slots = mergeSlotDir(repo_path);
+    const holder = (await takeMergeSlot({ dir: slots, runId: "other", issue: 11, readyAt: "2026-01-01T00:00:00Z" }))!;
+    const stop = new AbortController();
+    const waiting = takeMergeSlot({ dir: slots, runId: id, issue: 12, readyAt: "2026-01-02T00:00:00Z", signal: stop.signal });
+
+    expect(runStatus(dir, {}, { github })).toMatch(/12-[\w-]+\s+#12\s+merge\s+b1 r1\s+\$0\.21\s+waiting to merge after #11$/m);
+    expect(runShow(dir, "#12")).toContain("waiting to merge after #11");
+    stop.abort();
+    await waiting;
+    holder.release();
   });
 
   it("follows the logs with the paths agents touch relative to the worktree or the repo", async () => {
