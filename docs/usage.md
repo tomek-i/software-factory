@@ -142,6 +142,7 @@ factory status             # active runs: state, round, cost, waiting gate; -a/-
 factory logs 12            # events and agent log excerpts; -f/--follow follows a running run
 factory show 12            # overview: state, gate, branch, PR, verdicts, each agent's cost, files in the run folder
 factory show 12 triage     # one file in full, e.g. triage, build, checks, approval, learn or round-2/checks.md
+factory health             # whether runs succeed: first-pass rate, overrides, time to merge; also takes --since
 factory cost               # where the agent spend went, by agent; --since 2026-11-01 for runs from that day on
 ```
 
@@ -156,6 +157,22 @@ What `factory show` lists for each agent, and `factory cost` adds up:
 A first build stopped by the usage limit and continued counts as one first build.
 Its median run leaves out runs cancelled before any agent ran.
 Agents from before these were recorded show their cost only.
+
+What `factory health` counts, from this machine's database only:
+- **First pass:** of the runs that were built and then reached a PR or ended, those that reached the PR without going back to the builder.
+  A failed quality gate, confirmed findings or a human sending it back all count as going back.
+- **Rework:** the rounds the builder was sent back for, per built run: fix rounds, and re-syncs from the merge stage.
+- **Time to merge:** from the start of the run until it was done, for merged runs: the median, and the range the middle half falls in.
+  Time spent waiting for you is part of it.
+  A PR you merged on GitHub counts from when the factory next looked.
+- **Cost per merged PR:** what the agents of the merged runs cost, divided by those runs.
+  Runs that ended without a merge (failed, rejected, cancelled) are shown apart.
+- **Human overrides**, per gate in `auto` mode: how often you rejected a run at a gate the agent let it through, and how often you let one through that the agent held for you.
+  Sending it back to an earlier stage agrees with the hold.
+  Only the merge gate has the first: at the others you decide only what the agent held.
+  Holds for a hard rule, an untrusted author or open feedback on the PR are left out: the agent did not decide them.
+
+Runs still going on count in the total and in rework, and in the first-pass rate once they reached a PR.
 
 When a run waits for you:
 

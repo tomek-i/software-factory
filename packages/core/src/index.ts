@@ -42,6 +42,7 @@ export * from "./drafts/writer.js";
 export * from "./service/errors.js";
 export * from "./service/runs.js";
 export * from "./service/cost.js";
+export * from "./service/health.js";
 export * from "./service/notify.js";
 export * from "./notify/notify.js";
 export * from "./notify/message.js";

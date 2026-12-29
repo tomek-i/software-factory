@@ -1,4 +1,5 @@
 import type { AgentRun, Project, Store } from "../store/store.js";
+import { median } from "../util/stats.js";
 
 /** What one role's agents cost across the runs a report covers. */
 export interface RoleCost {
@@ -74,11 +75,4 @@ function add(roles: Map<string, RoleCost>, agent: AgentRun): void {
   row.cacheWriteTokens += agent.cache_write_tokens ?? 0;
   row.outputTokens += agent.output_tokens ?? 0;
   roles.set(agent.role, row);
-}
-
-function median(values: number[]): number {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }

@@ -3,9 +3,9 @@ import { CliError, withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
 import { columns, tokens } from "./show.js";
 
-const usd = (n: number) => `$${n.toFixed(2)}`;
+export const usd = (n: number) => `$${n.toFixed(2)}`;
 
-const localDate = (iso: string) => {
+export const localDate = (iso: string) => {
   const d = new Date(iso);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };

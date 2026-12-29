@@ -8,6 +8,7 @@ import { runConfigReset } from "./commands/config.js";
 import { runInit } from "./commands/init.js";
 import { runIssues, runQueue, runSync } from "./commands/issues.js";
 import { runCostReport } from "./commands/cost.js";
+import { runHealth } from "./commands/health.js";
 import { runNotifyTest } from "./commands/notify.js";
 import { runDriveChild } from "./commands/drive.js";
 import { runLessons, runLessonsApprove, runLessonsReject } from "./commands/lessons.js";
@@ -230,6 +231,14 @@ export function buildProgram(): Command {
     .option("--since <date>", "only runs started on or after this date, e.g. 2026-11-01")
     .action((options: { since?: string }) => {
       console.log(runCostReport(process.cwd(), options, { style: styleFor(process.stdout) }));
+    });
+
+  program
+    .command("health")
+    .description("show whether this project's runs succeed: first-pass rate, human overrides, time to merge, cost per merged PR, rework")
+    .option("--since <date>", "only runs started on or after this date, e.g. 2026-11-01")
+    .action((options: { since?: string }) => {
+      console.log(runHealth(process.cwd(), options, { style: styleFor(process.stdout) }));
     });
 
   program
