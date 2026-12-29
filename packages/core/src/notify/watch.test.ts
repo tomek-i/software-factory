@@ -120,6 +120,7 @@ describe("notifyEventOf", () => {
     expect(move("build", "needs_human", "error in build: spawn git ENOENT")).toBe("failed");
     expect(move("build", "needs_human", "builder agent failed (exit code 1)")).toBe("failed");
     expect(move("refine", "needs_human", "refiner output was rejected twice: missing STATUS")).toBe("failed");
+    expect(move("gate", "needs_human", "still failing after round 3: build iteration cap reached (3); the settler did not decide: settler agent failed (exit 1)")).toBe("waiting");
     expect(move("build", "failed", "x")).toBe("failed");
   });
 

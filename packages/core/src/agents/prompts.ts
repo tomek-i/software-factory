@@ -6,7 +6,7 @@ import type { ReviewLens } from "@factory/shared";
 import type { TrustedReader } from "../config/trusted.js";
 
 /** Roles that have a shipped prompt and permission profile so far. */
-export type PromptRole = "issue_writer" | "triage" | "refine" | "critic" | "builder" | "reviewer" | "verifier" | "approver" | "capture" | "learner";
+export type PromptRole = "issue_writer" | "triage" | "refine" | "critic" | "builder" | "reviewer" | "verifier" | "settler" | "approver" | "capture" | "learner";
 
 /** Set by the npm package's bundler (apps/cli/scripts/bundle.mjs); undefined everywhere else. */
 declare const __FACTORY_BUNDLE__: true | undefined;
@@ -38,7 +38,7 @@ export const PROJECT_NOTES_MAX_CHARS = 20_000;
  * Roles that read the repo's code and so get `CLAUDE.md`. The approver weighs reports and the diff,
  * capture plans pages from the diff and the learner looks back at the run: they do not.
  */
-const PROJECT_NOTES_ROLES: ReadonlySet<PromptRole> = new Set<PromptRole>(["triage", "refine", "critic", "builder", "reviewer", "verifier", "issue_writer"]);
+const PROJECT_NOTES_ROLES: ReadonlySet<PromptRole> = new Set<PromptRole>(["triage", "refine", "critic", "builder", "reviewer", "verifier", "settler", "issue_writer"]);
 
 /** `text` cut to the cap at a line break, with a note saying so; whole when it fits. */
 function capNotes(text: string): string {
@@ -145,6 +145,7 @@ export function permissionProfile(
   if (
     role === "reviewer" ||
     role === "verifier" ||
+    role === "settler" ||
     role === "approver" ||
     role === "refine" ||
     role === "critic" ||

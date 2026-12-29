@@ -4,6 +4,7 @@ import { checkSlotWaitOf } from "../gate/slots.js";
 import type { BudgetLimit } from "../pipeline/budget.js";
 import { feedbackDataOf, feedbackFile, oneLine } from "../pipeline/feedback.js";
 import { mergeSlotDir, mergeSlotWaitOf, type MergeSlotWait } from "../pipeline/merge-slot.js";
+import { settledOf, type SettledDecision } from "../pipeline/settled.js";
 import { bullets, readValid, runDirOf, section } from "../pipeline/shared.js";
 import type { Project, Run, RunEvent, Store } from "../store/store.js";
 
@@ -41,6 +42,8 @@ export interface Waiting {
    */
   budgetReached?: { limit: BudgetLimit; spentUsd: number; maxUsd: number; also?: { limit: "round"; spentUsd: number; maxUsd: number } };
   failure?: WaitingFailure;
+  /** Set when the settler looked at the loop stop, or had no rounds left to: why a person got it after all. */
+  settler?: { outcome: "handed_over" | "refused" | "failed" | "out_of_rounds"; reason: string };
   /**
    * Its issue was closed on GitHub while its PR is still open (see reconcileWithGithub), so the work
    * was likely done elsewhere; cancelling it closes `pr` too.
@@ -80,10 +83,24 @@ export function waitingOn(store: Store, project: Project, run: Run): Waiting {
   const parked = parkingEvent(store.listEvents(run.id));
   if (!parked) return issueClosed;
   // The loops' guards word every cap the same way (capProblem in transitions.ts).
-  const cap = /[a-z][a-z ]* cap reached \(\d+\)/.exec(parked.reason)?.[0];
+  const cap = /[a-z][a-z ]* cap reached \(\d+\)/.exec(parked.reason.split("; the settler ")[0]!)?.[0];
   const failure = failureOf(runDirOf(project.repo_path, run.id), run, parked);
   const budget = budgetOf(parked);
-  return { ...(cap ? { capReached: cap } : {}), ...(budget ? { budgetReached: budget } : {}), ...(failure ? { failure } : {}), ...issueClosed };
+  const settler = settlerOf(parked);
+  return { ...(cap ? { capReached: cap } : {}), ...(budget ? { budgetReached: budget } : {}), ...(failure ? { failure } : {}), ...(settler ? { settler } : {}), ...issueClosed };
+}
+
+const SETTLER_OUTCOMES: Partial<Record<SettledDecision, NonNullable<Waiting["settler"]>["outcome"]>> = {
+  HAND_TO_PERSON: "handed_over",
+  REFUSED: "refused",
+  FAILED: "failed",
+  OUT_OF_ROUNDS: "out_of_rounds",
+};
+
+function settlerOf(parked: RunEvent): Waiting["settler"] {
+  const settled = settledOf(parked);
+  const outcome = settled && SETTLER_OUTCOMES[settled.decision];
+  return outcome && { outcome, reason: settled.reason };
 }
 
 /** The budget that parked the run, from the parking event's data (see StageContext.overBudget). */

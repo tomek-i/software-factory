@@ -197,7 +197,8 @@ A run stops for you (escalates) when:
 
 - a gate is set to `human`, or a [hard rule](pipeline.md#hard-rules) was hit;
 - an agent failed, or the builder said it was blocked;
-- a loop reached its cap, or stalled;
+- a loop reached its cap, or stalled
+  (with `loops.settle`, unless [the settler](pipeline.md#the-settler) finds a next move);
 - the run reached its [budget](pipeline.md#budget) (`budget reached` in `factory status`);
 - a required check failed, or review threads are open on the PR.
 

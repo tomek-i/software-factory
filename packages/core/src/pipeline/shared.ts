@@ -207,6 +207,7 @@ export function verdictPath(runDir: string, kind: VerdictKind, round: number): s
       return specFile(runDir, latestSpecRound(runDir, `${kind}.md`) || 1, `${kind}.md`);
     case "checks":
     case "verify":
+    case "settle":
     case "capture":
     case "acceptance":
       return join(runDir, `round-${round}`, `${kind}.md`);
@@ -272,9 +273,10 @@ export function longSummaryBullets(buildBody: string): number {
  * The draft PR description from the builder's hand-over: a short brief for the human reviewer first,
  * with the implementation notes (useful to reviewing agents, noisy for people) collapsed below it.
  * `checklist` is the acceptance criteria checklist, `screenshots` the capture stage's `## Screenshots`
- * section. The reviews' notes are a review on the PR, not part of the description.
+ * section, `accepted` what the settler accepted. The reviews' notes are a review on the PR, not part of
+ * the description.
  */
-export function prBody(buildBody: string, issueNumber: number, unsafe = false, checklist?: string, screenshots?: string): string {
+export function prBody(buildBody: string, issueNumber: number, unsafe = false, checklist?: string, screenshots?: string, accepted?: string): string {
   const parts: string[] = [];
   if (unsafe) {
     parts.push("> [!WARNING]\n> Built with `--unsafe`: hard rules (protected paths, new dependencies, secret files, deletions) were lifted for this run.");
@@ -287,6 +289,7 @@ export function prBody(buildBody: string, issueNumber: number, unsafe = false, c
   if (screenshots) parts.push(screenshots.trim());
   // Blank lines around the content so GitHub renders the markdown inside <details>.
   if (details) parts.push(`<details><summary>Implementation details</summary>\n\n${details}\n\n</details>`);
+  if (accepted) parts.push(accepted.trim());
   if (checklist) parts.push(checklist.trim());
   parts.push(`Closes #${issueNumber}`);
   return `${parts.join("\n\n")}\n`;

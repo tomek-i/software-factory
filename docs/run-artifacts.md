@@ -14,6 +14,7 @@ Every run keeps its files in `.factory/runs/<run>/`.
 - `round-N/review-<lens>.md`, one per review lens;
 - `round-N/acceptance.md`, the acceptance lens's answers, and `round-N/acceptance.json`, each criterion with its status;
 - `round-N/verify.md`, the verifier's verdict;
+- `round-N/settle.md`, the settler's decision about a loop that stopped in that round;
 - `round-N/capture.md`, the capture agent's plan;
 - `round-N/capture-report.md`, the capture report;
 - `round-N/capture/`, the screenshots, video and app logs;

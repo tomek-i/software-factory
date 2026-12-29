@@ -53,6 +53,7 @@ A repo overrides it with `.factory/prompts/<role>.md` on its default branch.
 | Reviewers | no | `round-N/change.diff` and the code around it | only their own review file, so one lens cannot change another's verdict | `.factory/prompts/reviewer.md` plus `review-<lens>.md` |
 | Reviewer, acceptance lens | no | `round-N/change.diff`, the code and the engine's numbered acceptance criteria | only `acceptance.md` | `.factory/prompts/reviewer.md` plus `review-acceptance.md` |
 | Verifier | no | `round-N/change.diff` and the code | only `verify.md` | `.factory/prompts/verifier.md` |
+| Settler | no | why the loop stopped, that round's reports and the code | only `settle.md` | `.factory/prompts/settler.md` |
 | Approver | no | the run's reports and `approval.diff` | only `approval.md` | `.factory/prompts/approver.md` |
 | Capture | no | the issue, the triage scope and `round-N/change.diff` | only `capture.md` | `.factory/prompts/capture.md` |
 | Learner | no | the run's reports, reviews and decisions | only `learn.md` | `.factory/prompts/learner.md` |
@@ -69,7 +70,7 @@ A repo overrides it with `.factory/prompts/<role>.md` on its default branch.
 - Agents start with `--setting-sources ""`, so Claude Code does not load the repo's `CLAUDE.md` for them.
 - The engine passes the default branch's root `CLAUDE.md` itself, at the end of the role's system prompt.
 - It is framed as the project's own notes, for orientation; it does not change the role's rules, permissions or output format.
-- Triage, refine, the spec critic, the builder, every reviewer, the verifier and the issue writer get it.
+- Triage, refine, the spec critic, the builder, every reviewer, the verifier, the settler and the issue writer get it.
 - The approver, capture and the learner don't.
 - It is read from `origin/<default branch>`, so a `CLAUDE.md` changed on a run's branch has no effect on that run's agents.
 - It is read once per drive, so every agent of a drive gets the same text.

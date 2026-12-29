@@ -171,6 +171,8 @@ export interface RunDetail {
   leftover?: { worktree: string; branch: string; kept?: string };
   /** What a run waiting for its author asked them. */
   questions?: string[];
+  /** What the settler decided about each loop stop, oldest first: "settled by the agent: another round · ...". */
+  settled?: string[];
 }
 
 /**

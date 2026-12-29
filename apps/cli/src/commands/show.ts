@@ -7,7 +7,7 @@ function fileList(files: string[], style: Style): string {
   return files.length ? files.map((f) => `  ${style.detail(f)}`).join("\n") : "  (none)";
 }
 
-function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, budgetReached, mergeSlot, questions, agents }: RunOverview, style: Style): string {
+function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, budgetReached, mergeSlot, questions, settled, agents }: RunOverview, style: Style): string {
   const lines = [`Run ${style.detail(run.id)}`, `  state:   ${style.state(run.state)}`];
   if (run.waiting_gate) lines.push(`  waiting: ${style.attention(`${run.waiting_gate} gate`)}`);
   if (mergeSlot) lines.push(`  turn:    ${style.attention(mergeSlotText(mergeSlot))}`);
@@ -54,6 +54,8 @@ function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFee
     lines.push("", style.title(`Questions for the author of #${run.issue_number}`), ...questions.map((q, i) => `  ${i + 1}. ${q}`));
     lines.push(style.hint(`Triage reads the issue's description, not its comments. Once the answers are there, \`factory run ${run.issue_number}\` triages it again.`));
   }
+
+  if (settled) lines.push("", style.title("Loop stops an agent looked at"), ...settled.map((s) => `  - ${s}`));
 
   if (!hasRunDir) {
     lines.push("", `No files yet: ${style.detail(runDir)} does not exist.`);

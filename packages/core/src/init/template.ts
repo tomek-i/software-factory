@@ -78,6 +78,7 @@ loops:
   max_review_rounds: 3
   max_critic_rounds: 2
   max_resyncs: 3        # merge attempts sent back to the builder: conflicts, failed re-checks, open feedback
+  settle: false         # true: when one of the loops back to the builder stops, an agent decides whether another round makes sense before you are asked
 
 # What a run's agents may spend, in USD, before it stops for you; no limit while unset. Checked
 # before each agent turn, so the turn that goes over still finishes. A round counts from the run's

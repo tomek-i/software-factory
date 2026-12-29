@@ -13,12 +13,13 @@ export interface RunNotifier {
  * What a move means to a person. A run that went wrong is parked for a human, not failed, so a
  * failure is told by the reasons the engine gives it: an error in a stage (driver.ts onError), or
  * an agent that failed or kept writing a broken output file (troubleReason in stages/context.ts).
+ * A settler that failed is none: the run stopped at its loop's cap, as it would have without one.
  * The PR is merged when the run moves on to learn, or to done when it was merged on GitHub.
  */
 export function notifyEventOf(event: Extract<FactoryEvent, { type: "run:state" }>): Exclude<NotifyEvent, "paused"> | undefined {
   if (event.from === event.to) return undefined;
   if (event.to === "failed") return "failed";
-  if (event.to === "needs_human") return /^error in |agent failed \(|output was rejected twice/.test(event.reason) ? "failed" : "waiting";
+  if (event.to === "needs_human") return /^error in |agent failed \(|output was rejected twice/.test(event.reason.split("; the settler ")[0]!) ? "failed" : "waiting";
   if (event.to === "learn" || (event.to === "done" && event.from !== "learn")) return "merged";
   return undefined;
 }

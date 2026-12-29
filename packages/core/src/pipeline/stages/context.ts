@@ -17,7 +17,9 @@ import { acceptanceChecklist, readAcceptanceRecord } from "../acceptance.js";
 import { budgetReached, budgetReason, type BudgetReached } from "../budget.js";
 import { latestSpecRound, prBody, readValid, refined, runDirOf, specFile } from "../shared.js";
 import { runSoFar, type RunSoFarTurn } from "../run-so-far.js";
+import { acceptedSection, settledText, type Settled, type SettledLoop } from "../settled.js";
 import { RunMachine, TransitionError, type Evidence } from "../transitions.js";
+import { settle } from "./settle.js";
 
 export interface DriverDeps {
   store: Store;
@@ -300,7 +302,7 @@ export class StageContext {
       const checklist = acceptanceChecklist(readAcceptanceRecord(roundDir));
       const screenshotsFile = join(roundDir, "capture", "screenshots.md");
       const screenshots = existsSync(screenshotsFile) ? readFileSync(screenshotsFile, "utf8") : undefined;
-      this.deps.github.updatePullRequest(run.pr_number, prBody(build.body, run.issue_number!, run.unsafe, checklist, screenshots));
+      this.deps.github.updatePullRequest(run.pr_number, prBody(build.body, run.issue_number!, run.unsafe, checklist, screenshots, acceptedSection(this.deps.store.listEvents(run.id))));
     } catch (err) {
       // A convenience; the review and capture files hold the same and `factory show` lists them.
       this.info(run, `could not update the description of PR #${run.pr_number}: ${(err as Error).message}`);
@@ -322,9 +324,10 @@ export class StageContext {
 
   /**
    * Send the run back to the builder along a loop edge. A stall or the loop's cap stops it there
-   * instead, and `park` hands it to a human with the reason.
+   * instead: the settler decides what happens then (see settle), or `park` hands it to a human with
+   * the reason.
    */
-  loopBack(
+  async loopBack(
     run: Run,
     reason: string,
     data: unknown,
@@ -332,7 +335,7 @@ export class StageContext {
     loop: string,
     capReason: string,
     park: (reason: string, data?: Record<string, unknown>) => StepResult,
-  ): StepResult {
+  ): Promise<StepResult> {
     // The builder's turn is next, and the move into build starts a new round: the round that ends here
     // is checked now, while it is still the current one, or its spend would never stop the run.
     if (this.overBudget(run)) return undefined;
@@ -341,21 +344,30 @@ export class StageContext {
     } catch (err) {
       // Only a stall or the loop cap is an expected stop here; anything else is reported as the error it is.
       if (!(err instanceof TransitionError) || this.load(run.id).state !== run.state) throw err;
+      const stop = { loop: run.state as SettledLoop, back: { reason, data, evidence }, park };
       if (err.stall) {
         const { fingerprint, rounds, files } = err.stall;
-        return park(err.stall.reason, { stalled: loop, fingerprint, rounds, files });
+        return settle(this, run, { ...stop, reason: err.stall.reason, data: { stalled: loop, fingerprint, rounds, files }, files });
       }
       if (!err.problems.some((p) => p.includes("cap reached"))) throw err;
-      return park(`${capReason}: ${err.problems.join("; ")}`);
+      return settle(this, run, { ...stop, reason: `${capReason}: ${err.problems.join("; ")}`, files: [] });
     }
     return undefined;
   }
 
-  move(run: Run, to: RunState, reason: string, data?: unknown, evidence?: Evidence, patch?: RunPatch): void {
+  move(run: Run, to: RunState, reason: string, data?: unknown, evidence?: Evidence, patch?: RunPatch, settled?: Settled): void {
     // A paused drive leaves the run where it is, like a worker that stopped at this point.
     if (this.paused(run.id)) throw new RunPausedError(run.id);
-    this.machine.transition(run.id, to, { reason, data, evidence, patch, owner: this.deps.owner });
+    this.machine.transition(run.id, to, { reason, data, evidence, patch, settled, owner: this.deps.owner });
     this.deps.events?.emit({ type: "run:state", runId: run.id, from: run.state, to, reason });
+  }
+
+  /** The settler sent the run back to an earlier stage, or accepted what is open (`to` its own stage). */
+  settled(run: Run, to: RunState, settled: Settled): void {
+    if (this.paused(run.id)) throw new RunPausedError(run.id);
+    const reason = settledText(settled);
+    this.machine.settle(run.id, to, settled, { reason, owner: this.deps.owner });
+    if (to !== run.state) this.deps.events?.emit({ type: "run:state", runId: run.id, from: run.state, to, reason });
   }
 
   waitForHuman(run: Run, gate: Exclude<Gate, "issue_writer" | "plan">, reasons: string[], data?: Record<string, unknown>): StepResult {

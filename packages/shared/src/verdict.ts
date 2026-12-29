@@ -115,6 +115,11 @@ export const verdictHeaderSchemas = {
   // The acceptance lens: CHANGES when it marks a criterion NOT_MET. Its `## Criteria` block answers per id.
   acceptance: z.object({ VERDICT: z.enum(["PASS", "CHANGES"]) }),
   verify: z.object({ VERDICT: z.enum(["CONFIRMED", "NONE_CONFIRMED"]) }),
+  // What happens after a loop reached its cap or stalled. TO goes with SEND_BACK (the engine checks it).
+  settle: z.object({
+    DECISION: z.enum(["ANOTHER_ROUND", "SEND_BACK", "ACCEPT", "HAND_TO_PERSON"]),
+    TO: z.string().transform((s) => s.toLowerCase()).pipe(z.enum(["refine"])).optional(),
+  }),
   approver: z.object({ DECISION: z.enum(["PROCEED", "ESCALATE"]) }),
   // PLAN comes with a ## Plan json block (parseCapturePlan); SKIP when nothing visible can be shown.
   capture: z.object({ CAPTURE: z.enum(["PLAN", "SKIP"]) }),
