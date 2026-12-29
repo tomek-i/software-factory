@@ -377,20 +377,24 @@ describe("Scheduler: recovery", () => {
     return run;
   }
 
-  it("continues runs updated in the same millisecond by issue number", () => {
+  it("continues runs updated in the same millisecond by issue number, whichever was created last", () => {
+    const shop = project("shop");
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      const shop = project("shop");
-      for (const issue of [1, 2, 3]) stuck(shop, issue, "build");
-      const t = scheduler([shop]);
-
-      t.s.tick();
-
-      expect(t.issues()).toEqual([1, 2, 3].slice(0, t.drives.length));
-      expect(t.drives.length).toBeGreaterThan(1);
+      const runs = [1, 2].map((issue) => {
+        shop.queue(issue);
+        vi.advanceTimersByTime(1);
+        return shop.store.createRun({ project_id: shop.row.id, title: `Issue ${issue}`, issue_number: issue });
+      });
+      for (const run of runs) shop.store.writeState(run.id, "build");
     } finally {
       vi.useRealTimers();
     }
+    const t = scheduler([shop]);
+
+    t.s.tick();
+
+    expect(t.issues()).toEqual([1, 2]);
   });
 
   it("continues a run whose worker died once its lease expired, but not one a live worker holds", () => {
