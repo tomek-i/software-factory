@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.9.0](https://github.com/tomek-i/software-factory/compare/v0.8.0...v0.9.0) (2026-12-29)
+
+
+### Features
+
+* add factory audit, a claude-security scan of the default branch ([#292](https://github.com/tomek-i/software-factory/issues/292)) ([4e81845](https://github.com/tomek-i/software-factory/commit/4e818450c444310534057bbc61a7f89d022c4485))
+* **core:** add the security-scan review lens ([#291](https://github.com/tomek-i/software-factory/issues/291)) ([76288c0](https://github.com/tomek-i/software-factory/commit/76288c00b057124f2b686d9b14fa5e75e66d5307))
+* **core:** limit quality gate checks across the whole machine ([#365](https://github.com/tomek-i/software-factory/issues/365)) ([2cf35f8](https://github.com/tomek-i/software-factory/commit/2cf35f8fd94a2b81046ff1292e42cc1ab9e64bb1)), closes [#353](https://github.com/tomek-i/software-factory/issues/353)
+* **core:** mirror run status as github labels when enabled ([#367](https://github.com/tomek-i/software-factory/issues/367)) ([79c906b](https://github.com/tomek-i/software-factory/commit/79c906bac3cdf6f01f43a9aed21fd9538d1fd3fe)), closes [#22](https://github.com/tomek-i/software-factory/issues/22)
+* **core:** notify by ntfy, telegram or webhook when a run needs a person ([#333](https://github.com/tomek-i/software-factory/issues/333)) ([7d2cc6c](https://github.com/tomek-i/software-factory/commit/7d2cc6cce5dc1ce14dbe58955fe8675629fd695f))
+* **core:** offer agents only their role's tools and no skills ([#324](https://github.com/tomek-i/software-factory/issues/324)) ([2515c52](https://github.com/tomek-i/software-factory/commit/2515c520565fb0910461ec984586787a7550cb4f)), closes [#304](https://github.com/tomek-i/software-factory/issues/304)
+* **core:** pause and continue a single run without stopping the worker ([#369](https://github.com/tomek-i/software-factory/issues/369)) ([ceae17f](https://github.com/tomek-i/software-factory/commit/ceae17f1b2cb23893d46141f6bac8581d416761f)), closes [#212](https://github.com/tomek-i/software-factory/issues/212)
+* **core:** start builder fix rounds in a fresh session ([#323](https://github.com/tomek-i/software-factory/issues/323)) ([67910bf](https://github.com/tomek-i/software-factory/commit/67910bfc3520d9edfdf9a722dcf5595abd37810a)), closes [#302](https://github.com/tomek-i/software-factory/issues/302)
+* **core:** stop a run at a cost budget before its next agent turn ([#368](https://github.com/tomek-i/software-factory/issues/368)) ([92418da](https://github.com/tomek-i/software-factory/commit/92418daba3408ae653d062ed885b23662165e62f)), closes [#316](https://github.com/tomek-i/software-factory/issues/316)
+* **core:** sync with github in the worker and re-triage answered runs ([#366](https://github.com/tomek-i/software-factory/issues/366)) ([15c1753](https://github.com/tomek-i/software-factory/commit/15c17532f8c599ee4e094dad3ead644d5f7dca3c)), closes [#21](https://github.com/tomek-i/software-factory/issues/21)
+* **core:** tell agents what their run has cost so far ([#363](https://github.com/tomek-i/software-factory/issues/363)) ([67c902d](https://github.com/tomek-i/software-factory/commit/67c902db2283def63d5742f4cfb5bc39e0a6bb4c)), closes [#317](https://github.com/tomek-i/software-factory/issues/317)
+* recommend sonnet for triage, the critic and low-risk builds ([#326](https://github.com/tomek-i/software-factory/issues/326)) ([7e0dda0](https://github.com/tomek-i/software-factory/commit/7e0dda0862b0ac2d33396d1d4e2c966edd319114)), closes [#305](https://github.com/tomek-i/software-factory/issues/305)
+* record cache tokens, turns and context size; add factory cost ([#325](https://github.com/tomek-i/software-factory/issues/325)) ([c15e628](https://github.com/tomek-i/software-factory/commit/c15e6280bde68499a2e14cd8218bf0b16c40739a)), closes [#303](https://github.com/tomek-i/software-factory/issues/303)
+* run security audits on a schedule, with an Audits screen ([#294](https://github.com/tomek-i/software-factory/issues/294)) ([e683d82](https://github.com/tomek-i/software-factory/commit/e683d8238cff62c3d4e9d851ffd31b6c68b8dbc6))
+* **server:** drive each run in a child process in factory serve ([#332](https://github.com/tomek-i/software-factory/issues/332)) ([1932f9c](https://github.com/tomek-i/software-factory/commit/1932f9cfe079ac8de2e1ea537ec63baf1b2c92ef))
+* **web:** show backlog label badges in their github colors ([#344](https://github.com/tomek-i/software-factory/issues/344)) ([e12ee2c](https://github.com/tomek-i/software-factory/commit/e12ee2cbd97d1c27ea8db8a2bce29d2f663ba232)), closes [#208](https://github.com/tomek-i/software-factory/issues/208)
+
 ## [0.8.0](https://github.com/tomek-i/software-factory/compare/v0.7.0...v0.8.0) (2026-11-23)
 
 
