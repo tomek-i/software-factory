@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { GithubPort } from "../github/port.js";
 import { factoryConfigSchema, type FactoryConfigInput } from "@factory/shared";
 import type { AuditRecord } from "../security/audit.js";
 import type { ProjectContext } from "../service/project.js";
@@ -49,6 +50,7 @@ function scheduler(projects: Project[], overrides: Partial<SchedulerOptions> = {
     open: (entry) => projects.find((p) => p.entry.path === entry.path)!.ctx,
     trustedConfig: (ctx) => projects.find((p) => p.ctx === ctx)!.trusted,
     fetchIssue: () => {},
+    github: () => ({ blockedBy: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
     syncIssues: () => ({ open: 0, closed: 0 }),
     reconcile: () => [],
     drive,

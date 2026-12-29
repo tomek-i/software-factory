@@ -1,5 +1,8 @@
 import { isTerminal } from "@factory/shared";
-import type { Issue, Store } from "../store/store.js";
+import { openBlockers, refreshBlockers } from "../github/dependencies.js";
+import type { GithubPort } from "../github/port.js";
+import type { Issue, Project, Store } from "../store/store.js";
+import { byStartOrder } from "./priority.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -45,11 +48,29 @@ export function waitingToStart(store: Store, projectId: string): Issue[] {
   return store
     .listIssues({ project_id: projectId, state: "open", queued: true })
     .filter((i) => !runs.some((r) => r.issue_number === i.number && (r.created_at >= i.queued_at! || !isTerminal(r.state))))
-    .sort((a, b) => (a.queued_at! < b.queued_at! ? -1 : a.queued_at! > b.queued_at! ? 1 : (a.queue_seq ?? 0) - (b.queue_seq ?? 0)));
+    .sort(byStartOrder);
+}
+
+/** Those of them nothing holds back but the limits. */
+export function readyToStart(store: Store, projectId: string): Issue[] {
+  return waitingToStart(store, projectId).filter((i) => openBlockers(store, projectId, i).length === 0);
 }
 
 /** The start limit when it is what keeps queued issues from starting, for a front end to say so. */
 export function heldStartLimit(store: Store, projectId: string, max: number, now: number): StartLimit | undefined {
   const limit = startLimit(store, projectId, max, now);
-  return atStartLimit(limit) && waitingToStart(store, projectId).length > 0 ? limit : undefined;
+  return atStartLimit(limit) && readyToStart(store, projectId).length > 0 ? limit : undefined;
+}
+
+/** refreshBlockers for every issue still waiting to start, after a sync: what could not be read, for a warning. */
+export function refreshQueueBlockers(store: Store, project: Project, github: () => GithubPort): string | undefined {
+  let problem: string | undefined;
+  try {
+    const waiting = waitingToStart(store, project.id).map((i) => i.number);
+    const failed = waiting.length ? refreshBlockers(store, project, waiting, github()) : [];
+    problem = [...failed].map(([n, why]) => `#${n}: ${why}`).join("; ");
+  } catch (err) {
+    problem = (err as Error).message.split("\n")[0];
+  }
+  return problem ? `could not read what the queued issues depend on: ${problem}` : undefined;
 }

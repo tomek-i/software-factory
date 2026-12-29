@@ -62,6 +62,31 @@ describe("issue commands", () => {
     expect(runIssues(dir, { queued: true }, run)).toBe("No issues.");
   });
 
+  it("shows priorities and blockers beside issues, and the queue in the order it starts", () => {
+    const dir = repo();
+    const linked: CommandRunner = (cmd, args, opts) => {
+      if (cmd !== "gh" || args[1] !== "graphql") return run(cmd, args, opts);
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { n1: { blockedBy: { totalCount: 1, nodes: [{ number: 246, state: "OPEN", repository: { nameWithOwner: "acme/shop" } }] } }, n2: { blockedBy: { totalCount: 0, nodes: [] } } } } }), stderr: "" };
+    };
+    runSync(dir, linked);
+    runQueue(dir, ["1", "2"], true, linked);
+    expect(runQueue(dir, ["2"], true, linked, undefined, { priority: "p1" })).toMatch(/^Queued #2 as p1 Issue 2\n/);
+    runSync(dir, linked);
+
+    expect(runIssues(dir, { queued: true }, linked)).toBe("Q #2  Issue 2  @mallory (untrusted)  p1\nQ #1  Issue 1  @alice  waiting on #246");
+    expect(runStatus(dir, {}, { run: linked })).toContain("Queued: #2 (p1), #1 (waiting on #246)");
+    expect(runQueue(dir, ["2"], true, linked, undefined, { priority: "label" })).toMatch(/^Queued #2 with its labels' priority Issue 2\n/);
+    expect(runIssues(dir, {}, linked)).not.toContain("p1");
+    expect(() => runQueue(dir, ["2"], true, linked, undefined, { priority: "p7" })).toThrow(/--priority wants p0, p1, p2 or p3/);
+  });
+
+  it("still syncs when what the queued issues depend on can't be read", () => {
+    const dir = repo();
+    runQueue(dir, ["1"], true, run);
+    const offline: CommandRunner = (cmd, args, opts) => (args[1] === "graphql" ? { code: 1, stdout: "", stderr: "no network" } : run(cmd, args, opts));
+    expect(runSync(dir, offline)).toMatch(/^warning: could not read what the queued issues depend on: .*no network\nSynced acme\/shop: 2 open/);
+  });
+
   it("treats an issue the factory created as trusted, also after syncing it again", () => {
     const dir = repo();
     runSync(dir, run);
@@ -141,6 +166,8 @@ describe("issue commands", () => {
       hasReview: () => false,
       createReview: () => undefined,
       pullRequestState: (number) => ({ number, state: "merged", draft: false, head: "h", mergeCommit: "c".repeat(40) }),
+      blockedBy: () => new Map(),
+      completion: () => new Map(),
       issueState: (number) => ({ number, state: "open", closedBy: [] }),
       closePullRequest: () => undefined,
     };

@@ -24,6 +24,61 @@ describe("ghPort", () => {
     expect(calls[0]).toEqual(["pr", "create", "-R", "o/r", "--draft", "--head", "factory/1-x", "--base", "main", "--title", "T", "--body", "B"]);
   });
 
+  it("reads what blocks issues, in one request, telling done from dropped and other repositories' issues", () => {
+    const node = (number: number, state: string, stateReason: string | null, nameWithOwner = "O/R") => ({ number, state, stateReason, repository: { nameWithOwner } });
+    const nodes = [node(2, "OPEN", null), node(3, "CLOSED", "COMPLETED"), node(4, "CLOSED", "NOT_PLANNED"), node(5, "CLOSED", "DUPLICATE"), node(6, "OPEN", "REOPENED", "o/api")];
+    const { calls, run } = fakeGh(JSON.stringify({ data: { repository: { n1: { blockedBy: { totalCount: 5, nodes } }, n7: { blockedBy: { totalCount: 0, nodes: [] } } } } }));
+    expect(ghPort(project, run).blockedBy([1, 7])).toEqual(
+      new Map([
+        [
+          1,
+          [
+            { number: 2, state: "open" },
+            { number: 3, state: "done" },
+            { number: 4, state: "dropped" },
+            { number: 5, state: "dropped" },
+            { number: 6, repo: "o/api", state: "open" },
+          ],
+        ],
+        [7, []],
+      ]),
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.join(" ")).toMatch(/n1:issue\(number:1\).*n7:issue\(number:7\)/);
+  });
+
+  it("finds no blockers on a GitHub without issue dependencies, and throws on any other failure", () => {
+    const answer = (errors: object[], data: object | null = null): CommandRunner => () => ({ code: 1, stdout: JSON.stringify({ data, errors }), stderr: errors.map((e) => (e as { message: string }).message).join("\n") });
+    expect(ghPort(project, answer([{ message: "Field 'blockedBy' doesn't exist on type 'Issue'" }])).blockedBy([1])).toEqual(new Map());
+    expect(() => ghPort(project, answer([{ type: "RATE_LIMITED", message: "API rate limit exceeded" }])).blockedBy([1])).toThrow(/rate limit/);
+    // Part of one answer could not be read: a blocker may be missing from it, and only from it.
+    const partial = answer([{ type: "FORBIDDEN", path: ["repository", "n1", "blockedBy", "nodes", 0], message: "no access" }], { repository: { n1: { blockedBy: { totalCount: 1, nodes: [null] } }, n2: { blockedBy: { totalCount: 0, nodes: [] } } } });
+    expect(ghPort(project, partial).blockedBy([1, 2])).toEqual(new Map<number, unknown>([[1, "unreadable"], [2, []]]));
+    // Left out without an error, or past the first page.
+    const hidden = (blockedBy: object) => ghPort(project, fakeGh(JSON.stringify({ data: { repository: { n1: { blockedBy } } } })).run).blockedBy([1]).get(1);
+    expect(hidden({ totalCount: 1, nodes: [] })).toBe("unreadable");
+    expect(hidden({ totalCount: 1, nodes: [null] })).toBe("unreadable");
+    expect(() => ghPort(project, fakeGh("", 1).run).blockedBy([1])).toThrow(/boom/);
+    expect(() => ghPort(project, fakeGh("{}").run).blockedBy([1])).toThrow(GithubError);
+  });
+
+  it("tells whether issues and PRs are open, done or dropped, leaving out a number that doesn't exist", () => {
+    const repository = { n1: { state: "OPEN", stateReason: null }, n2: { pr: "MERGED" }, n3: { pr: "CLOSED" }, n4: { pr: "OPEN" }, n9: null };
+    // As gh answers: exit 1 for the missing number, with the rest of the answer there.
+    const run: CommandRunner = () => ({ code: 1, stdout: JSON.stringify({ data: { repository }, errors: [{ type: "NOT_FOUND", path: ["repository", "n9"], message: "Could not resolve" }] }), stderr: "Could not resolve" });
+    expect(ghPort(project, run).completion([1, 2, 3, 4, 9])).toEqual(new Map([[1, "open"], [2, "done"], [3, "dropped"], [4, "open"]]));
+  });
+
+  it("asks about many numbers in batches", () => {
+    const calls: string[] = [];
+    const run: CommandRunner = (_cmd, args) => {
+      calls.push(args[3]!);
+      return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries([...args[3]!.matchAll(/n(\d+):/g)].map((m) => [m[0].slice(0, -1), { state: "OPEN" }])) } }), stderr: "" };
+    };
+    expect(ghPort(project, run).completion(Array.from({ length: 120 }, (_, i) => i + 1)).size).toBe(120);
+    expect(calls).toHaveLength(3);
+  });
+
   it("finds open PRs by the start of their branch name", () => {
     const list = fakeGh(JSON.stringify([{ number: 5, headRefName: "factory/lessons-1" }, { number: 6, headRefName: "factory/12-x" }]));
     expect(ghPort(project, list.run).findOpenPullRequests("factory/lessons-")).toEqual([{ number: 5, head: "factory/lessons-1" }]);

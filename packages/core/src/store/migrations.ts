@@ -194,4 +194,10 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE runs ADD COLUMN paused_at TEXT;
   `,
+  // The order of the queue. priority: 0 (first) to 3, set by hand; null leaves it to the issue's labels.
+  // blockers: what the issue still waits on (JSON, see Blocker), read from GitHub for queued issues.
+  `
+  ALTER TABLE issues ADD COLUMN priority INTEGER;
+  ALTER TABLE issues ADD COLUMN blockers TEXT NOT NULL DEFAULT '[]';
+  `,
 ];

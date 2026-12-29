@@ -56,8 +56,8 @@ export interface SyncResult {
 
 /**
  * Mirror the repository's open issues into the local store. Issues that are no longer
- * open on GitHub are marked closed and removed from the queue. Labels are stored for
- * display only; they never queue anything.
+ * open on GitHub are marked closed and removed from the queue. Labels are shown
+ * and order the queue (scheduler/priority.ts); they never queue anything.
  */
 export function syncIssues(store: Store, project: Project, run: CommandRunner = runCommand, limit = 500): SyncResult {
   const repo = requireRepo(project);

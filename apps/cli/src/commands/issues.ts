@@ -1,7 +1,8 @@
-import { fetchIssue, heldStartLimit, reconcileAndSweep, reportLines, syncIssues, type CommandRunner, type GithubPort, type Issue } from "@factory/core";
+import { byStartOrder, fetchIssue, ghPort, heldStartLimit, parsePriority, reconcileAndSweep, refreshQueueBlockers, reportLines, syncIssues, type Priority, type CommandRunner, type GithubPort, type Issue } from "@factory/core";
 import { isTrustedIssue, type FactoryConfig } from "@factory/shared";
 import { CliError, withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
+import { queueNotes } from "./queue-notes.js";
 import { startLimitLine } from "./start-limit.js";
 
 /**
@@ -13,16 +14,18 @@ export function runSync(cwd: string, run?: CommandRunner, github?: GithubPort, s
     cwd,
     ({ store, project, config }) => {
       const result = syncIssues(store, project, run);
+      const unread = refreshQueueBlockers(store, project, () => github ?? ghPort(project, run));
+      const warning = unread ? `warning: ${unread}\n` : "";
       const queued = store.listIssues({ project_id: project.id, queued: true }).length;
       const reconciled = reportLines(reconcileAndSweep(store, project, config, { run, github }));
       const count = (n: number) => style.detail(String(n));
-      return `${reconciled.map((l) => `${l}\n`).join("")}Synced ${project.github_repo}: ${count(result.open)} open, ${count(result.closed)} closed since last sync, ${count(queued)} queued.`;
+      return `${warning}${reconciled.map((l) => `${l}\n`).join("")}Synced ${project.github_repo}: ${count(result.open)} open, ${count(result.closed)} closed since last sync, ${count(queued)} queued.`;
     },
     run,
   );
 }
 
-function table(issues: Issue[], config: FactoryConfig, style: Style): string {
+function table(issues: Issue[], notes: Map<number, string>, config: FactoryConfig, style: Style): string {
   if (issues.length === 0) return "No issues.";
   const width = Math.max(...issues.map((i) => String(i.number).length)) + 1;
   return issues
@@ -33,7 +36,7 @@ function table(issues: Issue[], config: FactoryConfig, style: Style): string {
       const cell = style.detail(number) + " ".repeat(width - number.length);
       const closed = i.state === "closed" ? ` ${style.detail("(closed)")}` : "";
       const trust = isTrustedIssue(config, i) ? "" : ` ${style.attention("(untrusted)")}`;
-      return `${mark} ${cell}  ${i.title}${closed}  @${i.author}${trust}`;
+      return `${mark} ${cell}  ${i.title}${closed}  @${i.author}${trust}${notes.has(i.number) ? `  ${style.attention(notes.get(i.number)!)}` : ""}`;
     })
     .join("\n");
 }
@@ -55,10 +58,12 @@ export function runIssues(
         state: options.all ? undefined : "open",
         queued: options.queued ? true : undefined,
       });
+      // The queue in the order it starts.
+      if (options.queued) issues.sort(byStartOrder);
       const footer = options.queued ? "" : "\n\nQ = queued for the factory. Queue with `factory queue <number...>`.";
       const held = heldStartLimit(store, project.id, config.github.max_starts_per_day, Date.now());
       const limit = held ? `\n\n${style.attention(startLimitLine(held))}` : "";
-      return table(issues, config, style) + (issues.length ? footer : "") + limit;
+      return table(issues, queueNotes(store, project.id, issues), config, style) + (issues.length ? footer : "") + limit;
     },
     run,
   );
@@ -72,8 +77,17 @@ function parseNumbers(values: string[]): number[] {
   });
 }
 
-export function runQueue(cwd: string, values: string[], queued: boolean, run?: CommandRunner, style: Style = plain): string {
+/** `--priority`: p0 to p3 or a label's name for them; `label` leaves it to the issue's labels again. */
+function priorityOption(value: string): Priority | null {
+  if (value.trim().toLowerCase() === "label") return null;
+  const priority = parsePriority(value) ?? parsePriority(`priority:${value.trim()}`);
+  if (priority === undefined) throw new CliError(`--priority wants p0, p1, p2 or p3, or "label" to go by the issue's labels (got "${value}").`);
+  return priority;
+}
+
+export function runQueue(cwd: string, values: string[], queued: boolean, run?: CommandRunner, style: Style = plain, options: { priority?: string } = {}): string {
   const numbers = parseNumbers(values);
+  const priority = options.priority === undefined ? undefined : priorityOption(options.priority);
   return withProject(
     cwd,
     ({ store, project, config }) =>
@@ -83,7 +97,9 @@ export function runQueue(cwd: string, values: string[], queued: boolean, run?: C
             // Queueing an issue that was never synced fetches just that issue.
             if (queued && !store.getIssue(project.id, n)) fetchIssue(store, project, n, run);
             const issue = store.setQueued(project.id, n, queued);
-            const line = `${queued ? "Queued" : "Unqueued"} ${style.detail(`#${n}`)} ${issue.title}`;
+            if (priority !== undefined) store.setPriority(project.id, n, priority);
+            const as = priority === undefined ? "" : priority === null ? " with its labels' priority" : ` as p${priority}`;
+            const line = `${queued ? "Queued" : "Unqueued"} ${style.detail(`#${n}`)}${as} ${issue.title}`;
             return queued && !isTrustedIssue(config, issue) ? `${line}\n${style.attention(UNTRUSTED_NOTE)}` : line;
           } catch (err) {
             return style.warning(`Skipped #${n}: ${(err as Error).message}`);

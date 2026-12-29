@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { factoryConfigSchema, isTerminal } from "@factory/shared";
-import { findRepoRoot, mainCheckout, readStopRequest, Store, takeUpgradeLock, upgradeLockPath, workersDir, type DriveFn, type DriveOutcome, type ProjectContext, type StopRequest } from "@factory/core";
+import { findRepoRoot, mainCheckout, readStopRequest, Store, takeUpgradeLock, upgradeLockPath, workersDir, type DriveFn, type DriveOutcome, type ProjectContext, type StopRequest, type GithubPort } from "@factory/core";
 import { git } from "../../../../packages/core/test/helpers.js";
 import { CliError } from "../context.js";
 import { parseMaxRuns, refuseRunningOnAnyProject, runStop, runWork, type WorkDeps } from "./work.js";
@@ -52,6 +52,7 @@ function setup(outcomes: DriveOutcome[], issues = [12], names = ["shop"]) {
       open: (entry) => contexts.find((c) => c.root === entry.path)!,
       trustedConfig: () => factoryConfigSchema.parse({ version: 1 }),
       fetchIssue: () => {},
+      github: () => ({ blockedBy: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
       syncIssues: () => ({ open: 0, closed: 0 }),
       reconcile: () => [],
       drive,

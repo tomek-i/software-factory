@@ -154,8 +154,9 @@ export function buildProgram(): Command {
     .command("queue")
     .description("queue issues for the factory to work on")
     .argument("<numbers...>", "issue numbers, e.g. 12 15 18")
-    .action((numbers: string[]) => {
-      console.log(runQueue(process.cwd(), numbers, true, undefined, styleFor(process.stdout)));
+    .option("-p, --priority <level>", "p0 (first) to p3, over the issue's labels; `label` goes by the labels again")
+    .action((numbers: string[], options: { priority?: string }) => {
+      console.log(runQueue(process.cwd(), numbers, true, undefined, styleFor(process.stdout), options));
     });
 
   program

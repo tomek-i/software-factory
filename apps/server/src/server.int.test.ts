@@ -225,6 +225,33 @@ describe("projects and the backlog", () => {
     });
   });
 
+  it("sets an issue's priority by hand, and says what a queued one waits on instead of a place", async () => {
+    const ctx = memoryProject();
+    for (const n of [1, 2]) {
+      issue(ctx, n, "alice", n === 2 ? ["p2"] : []);
+      ctx.store.setQueued(ctx.project.id, n, true);
+    }
+    issue(ctx, 3);
+    ctx.store.setQueued(ctx.project.id, 3, true);
+    ctx.store.setBlockers(ctx.project.id, 3, [{ number: 246, source: "github", state: "open" }]);
+    const { app } = server([ctx]);
+    const base = `/api/projects/${projectKey(ctx.root)}/issues`;
+    const issues = async () => (await call(app, "GET", base)).json().issues;
+
+    expect(await issues()).toMatchObject([
+      { number: 3, position: null, waitingOn: "waiting on #246" },
+      { number: 2, position: 1, priority: 2, labelPriority: 2, priorityByHand: false },
+      { number: 1, position: 2, priority: null, labelPriority: null, priorityByHand: false },
+    ]);
+    expect((await call(app, "POST", `${base}/1/priority`, { priority: 0 })).statusCode).toBe(200);
+    expect(await issues()).toMatchObject([{}, { number: 2, position: 2 }, { number: 1, position: 1, priority: 0, priorityByHand: true }]);
+    await call(app, "POST", `${base}/1/priority`, { priority: null });
+    expect(await issues()).toMatchObject([{}, { position: 1 }, { priority: null, priorityByHand: false }]);
+
+    for (const priority of [4, -1, 1.5, "0", undefined]) expect((await call(app, "POST", `${base}/1/priority`, { priority })).statusCode).toBe(400);
+    expect((await call(app, "POST", `${base}/99/priority`, { priority: 1 })).statusCode).toBe(404);
+  });
+
   it("gives each label its color, or null when there is none", async () => {
     const ctx = memoryProject();
     issue(ctx, 1, "alice", ["bug", "old", "constructor"], { bug: "d73a4a" });

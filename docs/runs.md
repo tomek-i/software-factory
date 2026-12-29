@@ -80,7 +80,7 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - Every few seconds it picks work from those projects (see `factory projects` for the list).
 - It picks in this order:
   1. **Stopped runs first.** A run in a working stage whose issue is still queued, and that nobody is working on, is continued where it stopped.
-  2. **Then queued issues**, in queue order.
+  2. **Then queued issues**, by priority and then in the order they were queued (see [Priority and dependencies](#priority-and-dependencies)).
 - Stopped runs are:
   - a run whose worker was killed: another worker picks it up 15 minutes later, once the old one's claim on it (its lease) expires;
   - a run interrupted with Ctrl+C or `factory stop --now`;
@@ -114,6 +114,32 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - A sync that fails (network, rate limit, no GitHub repository) is said once and tried again next interval; it never stops the worker.
 - It keeps syncing while the usage limit pauses the runs, and stops syncing once the worker is stopping.
 - `factory work` prints a line only when something changed: new or closed issues, finished runs, or a run sent back to triage.
+
+### Priority and dependencies
+
+- An issue's priority comes from its labels: `p0` to `p3`, or `priority:urgent`, `priority:high`, `priority:medium` and `priority:low` for the same four.
+  With several, the most urgent one counts.
+- `factory queue 12 --priority p1`, or the priority control in the web app's Backlog, sets it by hand.
+  That beats the labels, until `--priority label` (the control's first choice) goes by them again.
+- `p0` starts first; an issue with any priority starts before one with none.
+  This holds across projects too.
+- Labels only order the issues you queued; they never queue one.
+- A priority never stops a run that is going on to make room.
+- A queued issue doesn't start while an issue it depends on is open.
+  Both of these count:
+  - GitHub's own "blocked by" links;
+  - a `Depends on: #12, #15` line in the issue's text, which the issue writer adds to sub-issues.
+    The number may be a pull request's.
+    Put them all on one line that starts with `Depends on:`; at most 50, and only this repository's.
+    A number GitHub doesn't have (a typo, a deleted issue) blocks nothing.
+- An issue closed as completed, or a merged pull request, no longer blocks.
+- One closed as not planned or duplicate, or a pull request closed without merging, keeps the issue waiting: what it needs was never built.
+  Remove the link or the line to let it start.
+- The worker reads this at every sync, once a run it drove is merged, and again right before it starts an issue.
+- An issue GitHub won't say everything about (a blocker your login can't see) doesn't start, and the worker says why; the other issues go on.
+- `factory run 12` starts an issue whatever it depends on.
+- `factory status`, `factory issues`, `factory work` and the Backlog say what an issue waits on: "waiting on #12".
+- Two issues that depend on each other both wait; the text names them.
 
 ### Its limits
 

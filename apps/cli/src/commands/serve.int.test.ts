@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { factoryConfigSchema } from "@factory/shared";
-import { findRepoRoot, Store, workersDir, type DriveFn, type ProjectContext, type StopRequest } from "@factory/core";
+import { findRepoRoot, Store, workersDir, type DriveFn, type ProjectContext, type StopRequest, type GithubPort } from "@factory/core";
 import { git, tempDir } from "../../../../packages/core/test/helpers.js";
 import { CliError } from "../context.js";
 import { parsePort, runServe } from "./serve.js";
@@ -45,6 +45,7 @@ function setup() {
     scheduler: {
       trustedConfig: () => factoryConfigSchema.parse({ version: 1 }),
       fetchIssue: () => {},
+      github: () => ({ blockedBy: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
       syncIssues: () => ({ open: 0, closed: 0 }),
       reconcile: () => [],
       drive,

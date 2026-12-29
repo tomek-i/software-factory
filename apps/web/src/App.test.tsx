@@ -1154,10 +1154,31 @@ describe("run details", () => {
 });
 
 describe("backlog", () => {
+  it("shows what a queued issue waits on and its priority, and sets one by hand", async () => {
+    const issue = { author: "alice", url: "https://github.com/acme/shop/issues/5", labels: [], queued: true, trusted: true, run: null, priority: null, labelPriority: null, priorityByHand: false };
+    server.backlog.issues = [
+      { ...issue, number: 5, title: "Blocked", position: null, waitingOn: "waiting on #246" },
+      { ...issue, number: 6, title: "Labelled", position: 1, priority: 1, labelPriority: 1 },
+      { ...issue, number: 7, title: "By hand", position: 2, priority: 2, labelPriority: 1, priorityByHand: true },
+    ];
+    renderAt("/backlog");
+    const user = userEvent.setup();
+
+    expect(within((await screen.findByText("Blocked")).closest("tr")!).getByText("waiting on #246")).toBeTruthy();
+    const chosen = (n: number) => screen.getByRole<HTMLSelectElement>("combobox", { name: `Priority of #${n}` }).selectedOptions[0]!.text;
+    expect([5, 6, 7].map(chosen)).toEqual(["no priority", "p1 (label)", "p2"]);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Priority of #5" }), "p0");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Priority of #7" }), "p1 (label)");
+    expect(server.posts.map((p) => [p.path, p.body])).toEqual([
+      ["/api/projects/p1/issues/5/priority", { priority: 0 }],
+      ["/api/projects/p1/issues/7/priority", { priority: null }],
+    ]);
+  });
+
   it("queues and unqueues issues, shows their place and trust, and syncs", async () => {
     server.backlog.issues = [
-      { number: 5, title: "Queued one", author: "alice", url: "https://github.com/acme/shop/issues/5", labels: [], queued: true, position: 1, trusted: true, run: null },
-      { number: 4, title: "From a stranger", author: "mallory", url: "https://github.com/acme/shop/issues/4", labels: [], queued: false, position: null, trusted: false, run: { id: "r", state: "done", waitingGate: null } },
+      { number: 5, title: "Queued one", author: "alice", url: "https://github.com/acme/shop/issues/5", labels: [], queued: true, position: 1, priority: null, labelPriority: null, priorityByHand: false, trusted: true, run: null },
+      { number: 4, title: "From a stranger", author: "mallory", url: "https://github.com/acme/shop/issues/4", labels: [], queued: false, position: null, priority: null, labelPriority: null, priorityByHand: false, trusted: false, run: { id: "r", state: "done", waitingGate: null } },
     ];
     renderAt("/backlog");
     const user = userEvent.setup();
@@ -1183,6 +1204,9 @@ describe("backlog", () => {
       labels: [],
       queued: false,
       position: null,
+      priority: null,
+      labelPriority: null,
+      priorityByHand: false,
       trusted: true,
       run: { id: `r${patch.number}`, state: "build", waitingGate: null },
       ...patch,

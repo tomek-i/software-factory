@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import type { Gate, GateMode, RunState } from "@factory/shared";
 import { slugify } from "../git/worktrees.js";
+import type { Blocker } from "../github/dependencies.js";
+import type { Priority } from "../scheduler/priority.js";
 import { MIGRATIONS } from "./migrations.js";
 
 export interface Project {
@@ -143,6 +145,10 @@ export interface Issue {
   synced_at: string;
   queued_at: string | null;
   queue_seq: number | null;
+  /** Set by hand, 0 (first) to 3; null leaves it to the labels (see priorityOf). */
+  priority: Priority | null;
+  /** What it waited on when GitHub was last asked (`refreshBlockers`); read only for queued issues. */
+  blockers: Blocker[];
   /** The factory opened this issue itself (`factory new`), so it counts as trusted. */
   created_by_factory: boolean;
 }
@@ -179,10 +185,15 @@ export interface StoredLesson {
 }
 
 /** An issue as fetched from GitHub, before local bookkeeping is added. */
-export type IssueInput = Omit<Issue, "project_id" | "synced_at" | "queued_at" | "queue_seq" | "created_by_factory">;
+export type IssueInput = Omit<Issue, "project_id" | "synced_at" | "queued_at" | "queue_seq" | "priority" | "blockers" | "created_by_factory">;
 
 type RunRow = Omit<Run, "unsafe"> & { unsafe: number };
-type IssueRow = Omit<Issue, "labels" | "label_colors" | "created_by_factory"> & { labels: string; label_colors: string; created_by_factory: number };
+type IssueRow = Omit<Issue, "labels" | "label_colors" | "blockers" | "created_by_factory"> & {
+  labels: string;
+  label_colors: string;
+  blockers: string;
+  created_by_factory: number;
+};
 
 /**
  * `created_by_factory` of an issue a snapshot file says the factory opened, until a fetch from
@@ -204,6 +215,7 @@ const toIssue = (row: IssueRow): Issue => ({
   ...row,
   labels: JSON.parse(row.labels) as string[],
   label_colors: JSON.parse(row.label_colors) as Record<string, string>,
+  blockers: JSON.parse(row.blockers) as Blocker[],
   created_by_factory: row.created_by_factory === 1,
 });
 
@@ -378,6 +390,19 @@ export class Store {
         .run(projectId, number);
     }
     return this.getIssue(projectId, number)!;
+  }
+
+  /** Set an issue's priority by hand, over its labels'; null leaves it to them again. */
+  setPriority(projectId: string, number: number, priority: Priority | null): Issue {
+    this.db.prepare("UPDATE issues SET priority = ? WHERE project_id = ? AND number = ?").run(priority, projectId, number);
+    const issue = this.getIssue(projectId, number);
+    if (!issue) throw new Error(`issue #${number} is not synced yet`);
+    return issue;
+  }
+
+  /** Record what an issue waits on, as GitHub just said (see refreshBlockers). */
+  setBlockers(projectId: string, number: number, blockers: Blocker[]): void {
+    this.db.prepare("UPDATE issues SET blockers = ? WHERE project_id = ? AND number = ?").run(JSON.stringify(blockers), projectId, number);
   }
 
   /**
