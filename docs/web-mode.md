@@ -30,6 +30,10 @@ Runs waiting for the issue's author are listed below them, and pending drafts of
 
 - Click a run's title to open its details before deciding.
 - An approved or resumed run is continued by the worker within a few seconds, as long as its issue is queued.
+- A paused run shows "paused by you", and its card says the worker takes it up only once you continue it.
+  - Approving or sending it back records your decision, says so beforehand, and keeps it paused.
+  - Once its card is gone, the Inbox says what was done, and that the run stays paused.
+  - **Continue** on its card lets the worker take it up again.
 
 What you can do with a waiting run:
 
@@ -74,6 +78,9 @@ Then:
 The runs going on across projects, live.
 
 - Each shows its state, round, cost, whether a worker drives it and the agent's latest activity.
+- **Pause** stops a run that has not finished and keeps it where it is, as `factory pause` does; **Continue** lets the worker take it up again.
+  A paused run shows "paused by you", apart from the worker's own usage-limit pause.
+  See [Pausing a run](runs.md#pausing-a-run).
 - "All" shows finished runs too, and "Clean up finished runs", which does what `factory cleanup` does:
   - it lists what it removed and what it kept, with why, per project when all projects are shown;
   - a project that fails shows its error, and the others still report what they did;
@@ -94,6 +101,7 @@ What `factory show <run>` prints, in the browser.
   - A file over 1 MB is not shown either; `factory show <run> <file>` prints it.
 - Local paths in it are shortened: relative to the repo or worktree, and the home folder as `~`.
 - A run waiting for you has the same actions as in the Inbox, and says what was done once it went through.
+- Any run that has not finished has **Pause** or **Continue**, as in the Runs list; a paused run says so.
 - A run waiting for the issue's author lists the questions triage or the spec critic asked, with a link to the issue.
   - **Answer** adds your answers to the issue's description under `## Answers`, then triages again.
     Triage reads the description, not comments, so this is how an answer reaches it.

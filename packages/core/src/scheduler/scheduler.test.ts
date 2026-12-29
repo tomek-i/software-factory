@@ -399,6 +399,46 @@ describe("Scheduler: recovery", () => {
     expect(t.drives).toEqual([]);
   });
 
+  it("leaves a paused run alone, even after its lease expired, and continues it once unpaused", () => {
+    const shop = project("shop");
+    const paused = stuck(shop, 1, "gate", { owner: "work-dead", ttlMs: -1 });
+    shop.store.setPaused(paused.id, true);
+    // The issue is not started afresh either: it has a run that has not ended.
+    const t = scheduler([shop]);
+
+    t.s.tick();
+    t.advance(60 * MINUTE);
+    t.s.tick();
+    expect(t.drives).toEqual([]);
+
+    shop.store.setPaused(paused.id, false);
+    t.s.tick();
+
+    expect(t.drives[0]!.options).toEqual({ runId: paused.id, retriage: false });
+  });
+
+  it("keeps driving its other runs when one is paused, and continues the paused one at the next tick once unpaused", async () => {
+    const shop = project("shop");
+    const first = stuck(shop, 1, "build");
+    stuck(shop, 2, "gate");
+    const t = scheduler([shop]);
+    t.s.tick();
+    expect(t.issues()).toEqual([1, 2]);
+
+    // The drive of #1 stops for the pause; #2's goes on.
+    shop.store.setPaused(first.id, true);
+    await t.drives[0]!.finish({ kind: "stopped", state: "build", reason: "paused by a human", paused: true });
+    t.s.tick();
+    expect(t.drives).toHaveLength(2);
+    expect(t.events).not.toContainEqual(expect.objectContaining({ type: "failed" }));
+
+    // Not cooled down like a run that stopped on its own: it waits for the unpause, nothing else.
+    shop.store.setPaused(first.id, false);
+    t.s.tick();
+    expect(t.issues()).toEqual([1, 2, 1]);
+    expect(t.drives[2]!.options.runId).toBe(first.id);
+  });
+
   it("never picks up a run waiting for a human or for information", () => {
     const shop = project("shop");
     stuck(shop, 1, "needs_human");

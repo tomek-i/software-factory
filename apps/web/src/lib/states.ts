@@ -23,6 +23,9 @@ export const STATE_TONE: Record<RunState, Tone> = {
   cancelled: "quiet",
 };
 
+/** Whether the run has ended: done, rejected, failed or cancelled. */
+export const ended = (state: RunState): boolean => STATE_TONE[state] !== "active" && STATE_TONE[state] !== "waiting";
+
 export const TONE_CLASS: Record<Tone, string> = {
   active: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
   waiting: "bg-amber-500/15 text-amber-700 dark:text-amber-300",

@@ -51,11 +51,25 @@ export type DriveOutcome =
   | { kind: "finished"; state: RunState }
   /** The subscription's usage limit was hit; run again after resetsAt. State is unchanged. */
   | { kind: "rate_limited"; resetsAt?: string }
-  /** Nothing this driver can do: another worker holds the run, or the stage is not automated yet. */
-  | { kind: "stopped"; state: RunState; reason: string };
+  /**
+   * Nothing this driver can do: another worker holds the run, or the stage is not automated yet.
+   * `paused` when a human paused the run (`factory pause`): it stays where it is until unpaused.
+   */
+  | { kind: "stopped"; state: RunState; reason: string; paused?: boolean };
 
 /** What a stage returns: an outcome that ends drive(), or undefined to go on with the run's next state. */
 export type StepResult = DriveOutcome | undefined;
+
+/**
+ * A human paused the run while a stage worked on it (`factory pause`). The driver aborts with it as
+ * the signal's reason, and a move the paused drive tries throws it: the run stays where it was.
+ */
+export class RunPausedError extends Error {
+  constructor(runId: string) {
+    super(`run ${runId} was paused`);
+    this.name = "RunPausedError";
+  }
+}
 
 /**
  * What every stage works with: the driver's ports (store, project, trusted config, agent runner,
@@ -114,9 +128,25 @@ export class StageContext {
     return this.once(`base|${worktree.path}|${head}`, () => freshBase(worktree.path, this.defaultBranch, head, this.exec));
   }
 
-  /** Aborted when the run being driven is cancelled or this worker loses its lease. */
+  /** Aborted when the run being driven is cancelled or paused, or this worker loses its lease. */
   get signal(): AbortSignal | undefined {
     return this.currentSignal();
+  }
+
+  /**
+   * Whether a human paused the run while this drive works on it. Read from the store as well as the
+   * signal: the mark can be set before the driver's watch sees it.
+   */
+  paused(runId: string): boolean {
+    return this.signal?.reason instanceof RunPausedError || (this.deps.store.getRun(runId)?.paused_at ?? null) !== null;
+  }
+
+  /**
+   * What a stage returns once the run was paused. Its agent or check was killed for the pause, not
+   * because it failed: nothing is escalated, looped back or counted, and the run stays where it is.
+   */
+  stopPaused(run: Run): DriveOutcome {
+    return { kind: "stopped", state: this.load(run.id).state, reason: "paused by a human; `factory unpause` continues it", paused: true };
   }
 
   get defaultBranch(): string {
@@ -312,11 +342,15 @@ export class StageContext {
   }
 
   move(run: Run, to: RunState, reason: string, data?: unknown, evidence?: Evidence, patch?: RunPatch): void {
+    // A paused drive leaves the run where it is, like a worker that stopped at this point.
+    if (this.paused(run.id)) throw new RunPausedError(run.id);
     this.machine.transition(run.id, to, { reason, data, evidence, patch, owner: this.deps.owner });
     this.deps.events?.emit({ type: "run:state", runId: run.id, from: run.state, to, reason });
   }
 
   waitForHuman(run: Run, gate: Exclude<Gate, "issue_writer" | "plan">, reasons: string[], data?: Record<string, unknown>): StepResult {
+    // Before the decision is recorded: the move would refuse, and leave an escalation without one.
+    if (this.paused(run.id)) throw new RunPausedError(run.id);
     this.deps.store.recordDecision({
       run_id: run.id,
       gate,
@@ -337,6 +371,8 @@ export class StageContext {
   agentTrouble(run: Run, role: string, turn: Exclude<TurnResult<VerdictKind>, { status: "ok" }>): StepResult {
     const current = this.load(run.id);
     if (current.state !== run.state) return undefined; // cancelled or moved while the agent ran
+    // Killed for the pause: not a failure to escalate.
+    if (this.paused(run.id)) return this.stopPaused(run);
     const { outcome } = turn.agent;
     if (turn.status === "failed" && outcome.kind === "rate_limited") {
       this.info(run, `usage limit reached${outcome.resetsAt ? `, resets at ${outcome.resetsAt}` : ""}`);

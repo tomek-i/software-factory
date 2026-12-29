@@ -64,6 +64,8 @@ Runs read the config from your default branch on GitHub, so push it before the f
 
 Rather click than type? `factory serve` opens the web app, where you queue issues, watch runs and approve them.
 
+Need one run to stop for a while? `factory pause <run>` stops its agent and keeps it where it is, and `factory unpause <run>` lets it continue ([Pausing a run](docs/runs.md#pausing-a-run)).
+
 Everything else: [Using the factory](docs/usage.md).
 
 ## Requirements

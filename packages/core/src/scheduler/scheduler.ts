@@ -418,7 +418,7 @@ export class Scheduler {
     return result;
   }
 
-  /** Working runs of a queued issue that nobody holds, oldest first. */
+  /** Working runs of a queued issue that nobody holds and nobody paused, oldest first. */
   private recoveries(projects: Opened[], now: number): Candidate[] {
     const nowIso = new Date(now).toISOString();
     const found: { candidate: Candidate; updated: string }[] = [];
@@ -426,6 +426,8 @@ export class Scheduler {
       const { store, project: row } = project.ctx;
       for (const run of store.listRuns({ project_id: row.id, states: WORKING })) {
         if (run.issue_number === null || this.cooling(project, run.issue_number, now)) continue;
+        // A person paused it (`factory pause`): it waits for them to unpause it, whatever its lease says.
+        if (run.paused_at !== null) continue;
         if (run.lease_owner !== null && run.lease_expires_at !== null && run.lease_expires_at >= nowIso) continue;
         if (!store.getIssue(row.id, run.issue_number)?.queued_at) continue;
         // Hard rules were lifted for a person watching that run; carrying on without them would be unattended.
@@ -589,7 +591,8 @@ export class Scheduler {
       .then(({ outcome, run }) => {
         this.emit({ type: "finished", project: name, issue, run, outcome });
         if (outcome.kind === "rate_limited") this.pause(outcome.resetsAt, project, issue);
-        if (outcome.kind === "stopped") this.coolDown(project, issue, this.now());
+        // A paused run waits for its unpause, not for a cooldown: unpaused, it continues at the next tick.
+        if (outcome.kind === "stopped" && !outcome.paused) this.coolDown(project, issue, this.now());
       })
       .catch((err: unknown) => {
         this.emit({ type: "failed", project: name, issue, error: (err as Error).message ?? String(err) });
