@@ -38,6 +38,22 @@ describe("approve / reject / cancel", () => {
     expect(() => runReject(dir, "#12", { message: "no" })).toThrow(CliError);
   });
 
+  it("prints a warning when the status labels cannot be set, and acts all the same", async () => {
+    const { run, queue, dir } = setup([{ output: TRIAGE }], "triage: human", "github:\n  status_labels: true\n");
+    queue();
+    await run();
+    const noLabels = {
+      ...github,
+      setIssueLabels: () => {
+        throw new Error("gh issue edit failed: 'factory' not found");
+      },
+    };
+
+    const approved = await runApprove(dir, "#12", { run: false }, { github: noLabels });
+    expect(approved).toMatch(/^Approved the triage gate of 12-[\w-]+; it moves to build\.\nwarning: status labels of issue #12 not set: gh issue edit failed: 'factory' not found\n/);
+    expect(runCancel(dir, "#12", {}, { github: noLabels })).toMatch(/^Cancelled 12-[\w-]+\.\nwarning: status labels of issue #12 not set/);
+  });
+
   it("keeps driving the run after an approval", async () => {
     const { run, queue, dir, deps, printed, root } = setup([{ output: TRIAGE }, BUILD, ...reviewsPass()], "triage: human");
     queue();
@@ -151,7 +167,7 @@ describe("approve / reject / cancel", () => {
       };
 
     const [first, second] = ids as [string, string];
-    expect(runReject(dir, first, { message: "not now" }, runner(false))).toContain(`Deleted its screenshots release factory-media-${first}.`);
+    expect(runReject(dir, first, { message: "not now" }, { run: runner(false) })).toContain(`Deleted its screenshots release factory-media-${first}.`);
     expect(gh).toEqual([["release", "delete", `factory-media-${first}`, "--yes", "-R", "o/r"]]);
     expect(existsSync(join(runs, first, MEDIA_MARKER))).toBe(false);
 

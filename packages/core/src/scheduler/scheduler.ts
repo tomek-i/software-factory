@@ -587,7 +587,8 @@ export class Scheduler {
         found.push({ candidate: { project, issue: run.issue_number, runId: run.id }, updated: run.updated_at });
       }
     }
-    return found.sort((a, b) => compare(a.updated, b.updated)).map((f) => f.candidate);
+    // Runs updated in the same millisecond go by issue number, not in whatever order the store lists them.
+    return found.sort((a, b) => compare(a.updated, b.updated) || a.candidate.issue - b.candidate.issue).map((f) => f.candidate);
   }
 
   /**
