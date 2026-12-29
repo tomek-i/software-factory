@@ -8,6 +8,10 @@ export type FactoryEvent =
   | { type: "agent:activity"; runId: string; agentRunId: string; summary: string }
   | { type: "agent:end"; runId: string; agentRunId: string; role: string; status: string; costUsd: number | null }
   | { type: "gate:check"; runId: string; name: string; passed: boolean; durationMs: number }
+  /** Every check slot on the machine is taken: the run waits for one (`gate/slots.ts`). */
+  | { type: "gate:wait"; runId: string }
+  /** A run that waited got its check slot. */
+  | { type: "gate:slot"; runId: string }
   | { type: "info"; runId: string; message: string };
 
 export class FactoryEvents {

@@ -4,6 +4,7 @@ import type { RunState } from "@factory/shared";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../test/helpers.js";
 import { renderChecks } from "../gate/gate.js";
+import { waitMarker } from "../gate/slots.js";
 import { runDirOf } from "../pipeline/shared.js";
 import { Store } from "../store/store.js";
 import { parkingEvent, waitingOn } from "./waiting.js";
@@ -51,6 +52,23 @@ describe("waitingOn", () => {
     expect(waitingOn(store, project, store.getRun(run.id)!).issueClosed).toBeUndefined();
   });
 
+  it("says a run at the gate or the merge stage waits for a check slot, from its run folder", () => {
+    const { store, project, run } = parkedRun("gate", "x");
+    store.writeState(run.id, "gate");
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeUndefined();
+    const marker = waitMarker(runDirOf(project.repo_path, run.id));
+    marker.start();
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot?.since).toMatch(/^\d{4}-/);
+    store.writeState(run.id, "merge");
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeDefined();
+    // A marker left in any other state is not about now.
+    store.writeState(run.id, "build");
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeUndefined();
+    store.writeState(run.id, "gate");
+    marker.clear();
+    expect(waitingOn(store, project, store.getRun(run.id)!).checkSlot).toBeUndefined();
+  });
+
   it("names the loop cap that stopped a run", () => {
     const { store, project, run } = parkedRun("gate", "quality gate still failing after round 2: build iteration cap reached (5)");
     expect(waitingOn(store, project, run).capReached).toBe("build iteration cap reached (5)");
@@ -58,6 +76,20 @@ describe("waitingOn", () => {
     expect(waitingOn(review.store, review.project, review.run).capReached).toBe("review round cap reached (3)");
     const agent = parkedRun("build", "builder is blocked: pricing");
     expect(waitingOn(agent.store, agent.project, agent.run)).toEqual({});
+  });
+
+  it("says the budget stopped a run, from the parking event's data, not its reason", () => {
+    const reason = "round budget reached: $4.20 of $4.00 (builder $4.20 over 1 round)";
+    const { store, project, run } = parkedRun("review", reason, { budget: { limit: "round", spentUsd: 4.2, maxUsd: 4, spend: {} } });
+    expect(waitingOn(store, project, run)).toEqual({ budgetReached: { limit: "round", spentUsd: 4.2, maxUsd: 4 } });
+    // The text alone is no budget stop, nor is it read as a loop cap.
+    const text = parkedRun("build", reason);
+    expect(waitingOn(text.store, text.project, text.run)).toEqual({});
+    const odd = parkedRun("build", reason, { budget: { limit: "day", spentUsd: 1, maxUsd: 1 } });
+    expect(waitingOn(odd.store, odd.project, odd.run)).toEqual({});
+    // Both limits reached: the round's comes as `also`, so both can be raised at once.
+    const both = parkedRun("review", "budget reached: …", { budget: { limit: "run", spentUsd: 16, maxUsd: 15, also: { limit: "round", spentUsd: 8, maxUsd: 7 } } });
+    expect(waitingOn(both.store, both.project, both.run).budgetReached).toEqual({ limit: "run", spentUsd: 16, maxUsd: 15, also: { limit: "round", spentUsd: 8, maxUsd: 7 } });
   });
 
   it("gives the failed required checks of the merge stage", () => {

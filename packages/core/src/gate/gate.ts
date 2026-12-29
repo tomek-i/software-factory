@@ -8,6 +8,10 @@ import { killTree } from "../util/process.js";
 import { withoutVars } from "../agents/runner.js";
 import { NOTIFY_ENV_VARS } from "../notify/notify.js";
 import { scanDiffForSecrets, type SecretHit } from "./secrets.js";
+import { machineSettingsProblem } from "../machine.js";
+import { GateCancelledError, takeCheckSlot, waitMarker, type CheckSlotOptions } from "./slots.js";
+
+export { GateCancelledError } from "./slots.js";
 
 export type Check = FactoryConfig["checks"][number];
 
@@ -52,8 +56,12 @@ export interface QualityGateOptions {
   events?: FactoryEvents;
   /** Whether gitleaks is available; detected from PATH by default. */
   gitleaks?: boolean;
-  /** Aborting kills the running check's process tree and throws GateCancelledError. */
+  /** Aborting ends the wait for a check slot or kills the running check's process tree, and throws GateCancelledError. */
   signal?: AbortSignal;
+  /** The run's folder, where a run waiting for a check slot says so (`checkSlotWaitOf`). */
+  runDir?: string;
+  /** Where the check slots are and how they behave; the machine's by default. Tests shorten the times. */
+  slots?: Pick<CheckSlotOptions, "dir" | "count" | "leaseMs" | "pollMs">;
 }
 
 const TAIL_LINES = 60;
@@ -65,8 +73,6 @@ const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-TAIL_LINES
  * must not be able to read the tokens of the person running the factory.
  */
 export const CHECK_ENV_DENYLIST = ["ANTHROPIC_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", ...NOTIFY_ENV_VARS];
-
-export class GateCancelledError extends Error {}
 
 async function runCheck(check: Check, cwd: string, logFile: string, attempt: number, signal?: AbortSignal): Promise<CheckResult> {
   if (signal?.aborted) throw new GateCancelledError("quality gate was cancelled");
@@ -123,14 +129,38 @@ async function runWithRetries(check: Check, cwd: string, logFile: string, signal
   return result;
 }
 
-// The checks of different runs in this process take turns: two test suites at once on one machine
-// slow each other down until their tests time out.
-let checksQueue: Promise<unknown> = Promise.resolve();
-
-function takeTurn<T>(fn: () => Promise<T>): Promise<T> {
-  const turn = checksQueue.then(fn, fn);
-  checksQueue = turn.catch(() => undefined);
-  return turn;
+/**
+ * The checks of different runs take turns across the machine (see `gate/slots.ts`): two test suites
+ * at once slow each other down until their tests time out.
+ */
+async function takeTurn<T>(options: QualityGateOptions, fn: () => Promise<T>): Promise<T> {
+  // Nothing to run, nothing to wait for.
+  if (options.checks.length === 0) return fn();
+  const marker = options.runDir === undefined ? undefined : waitMarker(options.runDir);
+  let slot;
+  try {
+    slot = await takeCheckSlot({
+      ...options.slots,
+      signal: options.signal,
+      runId: options.runId,
+      onWait: () => {
+        marker?.start();
+        options.events?.emit({ type: "gate:wait", runId: options.runId });
+        // Someone who raised the limit and still sees runs wait needs to know the setting was not used.
+        const problem = machineSettingsProblem();
+        if (problem) options.events?.emit({ type: "info", runId: options.runId, message: problem });
+      },
+      onPoll: () => marker?.touch(),
+    });
+  } finally {
+    marker?.clear();
+  }
+  if (slot.waited) options.events?.emit({ type: "gate:slot", runId: options.runId });
+  try {
+    return await fn();
+  } finally {
+    slot.release();
+  }
 }
 
 function hasGitleaks(run: CommandRunner, cwd: string): boolean {
@@ -211,7 +241,7 @@ export async function runQualityGate(options: QualityGateOptions): Promise<Quali
   if (headResult.code !== 0) throw new Error(`git rev-parse HEAD failed: ${headResult.stderr}`);
   const head = headResult.stdout;
 
-  const checks = await takeTurn(async () => {
+  const checks = await takeTurn(options, async () => {
     const results: CheckResult[] = [];
     for (const check of options.checks) {
       const result = await runWithRetries(check, options.worktreePath, logFile, options.signal);

@@ -283,6 +283,52 @@ describe("inbox", () => {
     await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/approve", body: { state: "needs_human", gate: "triage", message: "looks right" } }]));
   });
 
+  it("shows a paused run as paused, says before and after approving that it stays paused, and continues it from its card", async () => {
+    const pausedAt = new Date().toISOString();
+    server.runs = [runRow({ waitingGate: "merge", reason: "waiting at merge gate: gate is set to human", pausedAt }), runRow({ id: "run-2", issue: 13, state: "needs_info", waitingGate: null, pausedAt })];
+    server.answers.set("/approve", { continuation: "paused" });
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    renderAt("/inbox");
+    const user = userEvent.setup();
+
+    // The card and the run waiting for its author both say so.
+    expect(await screen.findByText(/whatever you decide here, the worker takes it up only once you continue it/)).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/paused by you/)).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Continue run run-1" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /Approve/ }));
+    // The card says it once, with the form open too.
+    expect(within(screen.getByRole("form", { name: "Approve" })).queryByRole("note")).toBeNull();
+    expect(screen.getAllByText(/takes it up only once you continue it/)).toHaveLength(1);
+    // The server moves it on: its card goes, and the Inbox still says what became of it.
+    server.runs = [runRow({ id: "run-2", issue: 13, state: "needs_info", waitingGate: null, pausedAt })];
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("#12: Approved. It stays paused: the worker takes it up once you continue it."),
+    );
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Continue run run-1" })).toBeNull());
+  });
+
+  it("continues a paused waiting run from its card, and says nothing about a pause for a run that isn't paused", async () => {
+    server.runs = [runRow({ pausedAt: new Date().toISOString() })];
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    server.answers.set("/approve", { continuation: "ready" });
+    renderAt("/inbox");
+    const user = userEvent.setup();
+
+    server.runs = [runRow()];
+    await user.click(await screen.findByRole("button", { name: "Continue run run-1" }));
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/unpause", body: {} }]));
+    await waitFor(() => expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("#12: Continued. It still waits for you."));
+    await waitFor(() => expect(screen.queryByText(/paused by you/)).toBeNull());
+    await user.click(screen.getByRole("button", { name: /Approve/ }));
+    expect(within(screen.getByRole("form", { name: "Approve" })).queryByRole("note")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("#12: Approved."));
+  });
+
   it("rejects only with a reason, and shows the server's refusal", async () => {
     server.runs = [runRow()];
     server.failures.set("/reject", { status: 400, error: "Run run-1 is not waiting at a gate (it is build)." });
@@ -316,6 +362,58 @@ describe("inbox", () => {
     await user.click(screen.getByRole("button", { name: "Resume" }));
 
     await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/resume", body: { state: "needs_human", to: "triage", message: "try again", resetLoops: false } }]));
+  });
+
+  it("raises the budget of a run that stopped at it, only above what it spent", async () => {
+    server.runs = [
+      runRow({
+        waitingGate: null,
+        reason: "budget reached: $10.40 of $10.00 (builder $7.10 over 3 rounds, reviews $2.60, planning $0.70)",
+        resumeTargets: ["build", "triage"],
+        budgetReached: { limit: "run", spentUsd: 10.4, maxUsd: 10 },
+      }),
+    ];
+    renderAt("/inbox");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/^budget reached: \$10\.40 of \$10\.00/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Raise budget/ }));
+    expect(screen.getByText(/It spent \$10\.40 of \$10\.00\. The new limit is for this run only: it goes back to the stage it stopped in, and on until it reaches it\./)).toBeTruthy();
+    expect(screen.queryByLabelText(/New budget for each round/)).toBeNull();
+    const amount = screen.getByLabelText(/New budget for this run \(USD\)/);
+    const submit = screen.getByRole("button", { name: "Raise budget" }) as HTMLButtonElement;
+    await user.type(amount, "10");
+    expect(submit.disabled).toBe(true);
+    await user.clear(amount);
+    await user.type(amount, "20");
+    await user.click(submit);
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/approve", body: { state: "needs_human", budget: 20 } }]));
+  });
+
+  it("asks for both limits when a run reached both, and raises them together", async () => {
+    server.runs = [
+      runRow({
+        waitingGate: null,
+        reason: "budget reached: $16.00 of $15.00 (builder $16.00 over 2 rounds); round budget reached too: $8.00 of $7.00 in this round",
+        resumeTargets: ["build"],
+        budgetReached: { limit: "run", spentUsd: 16, maxUsd: 15, also: { limit: "round", spentUsd: 8, maxUsd: 7 } },
+      }),
+    ];
+    renderAt("/inbox");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /Raise budget/ }));
+    expect(screen.getByText(/It spent \$16\.00 of \$15\.00\. It spent \$8\.00 of \$7\.00 in this round\. The new limits are for this run only/)).toBeTruthy();
+    const submit = screen.getByRole("button", { name: "Raise budget" }) as HTMLButtonElement;
+    await user.type(screen.getByLabelText(/New budget for this run \(USD\)/), "25");
+    // Only the run's raised: the round's limit would stop it again at once.
+    expect(submit.disabled).toBe(true);
+    await user.type(screen.getByLabelText(/New budget for each round of this run \(USD\)/), "10");
+    await user.click(submit);
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/approve", body: { state: "needs_human", budget: 25, roundBudget: 10 } }]));
   });
 
   it("sends a run at a gate back to an earlier stage, explaining each target, with the loops reset when a cap stopped it", async () => {
@@ -840,6 +938,85 @@ describe("run details", () => {
     expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("");
   });
 
+  it("pauses a working run from its details and shows it paused, then continues it", async () => {
+    server.runs = [runRow({ state: "build", waitingGate: null, reason: "triage approved", held: true })];
+    server.answers.set("/pause", { already: false, driven: true });
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    renderAt("/runs/p1/run-1");
+    const user = userEvent.setup();
+
+    // The server marks it as the pause goes through.
+    await screen.findByRole("heading", { name: /#12/ });
+    server.runs = [runRow({ state: "build", waitingGate: null, reason: "triage approved", pausedAt: new Date().toISOString() })];
+    await user.click(screen.getByRole("button", { name: "Pause run run-1" }));
+
+    // No state to compare: a pause means the same whatever stage the run moved to.
+    await waitFor(() => expect(server.posts).toEqual([{ path: "/api/projects/p1/runs/run-1/pause", body: {} }]));
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("Paused. Its agent or checks stop within a few seconds; the run stays where it is."),
+    );
+    expect(await screen.findByText(/paused by you/)).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toMatch(/You paused this run/);
+
+    server.runs = [runRow({ state: "build", waitingGate: null, reason: "triage approved" })];
+    await user.click(screen.getByRole("button", { name: "Continue run run-1" }));
+
+    await waitFor(() => expect(server.posts.at(-1)).toEqual({ path: "/api/projects/p1/runs/run-1/unpause", body: {} }));
+    await waitFor(() => expect(screen.getByRole("status", { name: "Decision result" }).textContent).toBe("Continued. The worker takes it up again from build shortly."));
+    await waitFor(() => expect(screen.queryByText(/paused by you/)).toBeNull());
+  });
+
+  it("marks paused runs in the Runs list, pauses and continues from there, and offers nothing for a finished run", async () => {
+    server.runs = [
+      runRow({ state: "gate", waitingGate: null, pausedAt: new Date().toISOString() }),
+      runRow({ id: "run-2", issue: 13, state: "review", waitingGate: null }),
+      runRow({ id: "run-3", issue: 14, state: "done", waitingGate: null }),
+    ];
+    server.answers.set("/unpause", { wasPaused: true, continuation: "ready" });
+    renderAt("/runs");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/paused by you/)).toBeTruthy();
+    expect(screen.getAllByText(/paused by you/)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Pause run run-3" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue run run-3" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Continue run run-1" }));
+    await user.click(screen.getByRole("button", { name: "Pause run run-2" }));
+
+    await waitFor(() =>
+      expect(server.posts).toEqual([
+        { path: "/api/projects/p1/runs/run-1/unpause", body: {} },
+        { path: "/api/projects/p1/runs/run-2/pause", body: {} },
+      ]),
+    );
+    // The row says what became of each, as the run details would.
+    await waitFor(() => expect(screen.getAllByRole("status").map((s) => s.textContent)).toEqual(["Continued. The worker takes it up again from gate shortly.", "Paused. The worker leaves it until you continue it."]));
+  });
+
+  it("says in the Runs list when a continued run is not taken up by the worker, and keeps focus on the button while it asks", async () => {
+    server.runs = [runRow({ state: "build", waitingGate: null, pausedAt: new Date().toISOString() })];
+    server.answers.set("/unpause", { wasPaused: true, continuation: "not_queued" });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/unpause")) await held;
+      return server.fetch(input, init);
+    });
+    renderAt("/runs");
+    const user = userEvent.setup();
+
+    const button = await screen.findByRole("button", { name: "Continue run run-1" });
+    await user.click(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    release();
+
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Continued. Issue #12 is no longer queued, so the worker leaves it until it is queued again."),
+    );
+  });
+
   it("says it is loading, encodes the project in the URL, and does not offer to open a binary file", async () => {
     server.runs = [runRow({ project: "p 1" })];
     server.files = { "triage.md": "x", "shot.png": "" };
@@ -942,6 +1119,22 @@ describe("run details", () => {
     expect(screen.getByText("b1 r1")).toBeTruthy();
     await user.click(screen.getByRole("link", { name: /Synced/ }));
     expect(await screen.findByText("b1 r3, 2 re-syncs")).toBeTruthy();
+  });
+
+  it("says a run at the gate waits for a check slot, in the list and its details", async () => {
+    server.runs = [
+      runRow({ id: "run-1", title: "Waiting", state: "gate", waitingGate: null, checkSlot: { since: new Date(Date.now() - 3 * 60_000).toISOString() } }),
+      runRow({ id: "run-2", title: "Checking", state: "gate", waitingGate: null }),
+    ];
+    renderAt("/runs");
+    const user = userEvent.setup();
+
+    const waiting = (await screen.findByText("Waiting")).closest("tr")!;
+    // How long it has waited is in the text, not only in a tooltip.
+    expect(within(waiting).getByText("waiting for a check slot (3 min ago)")).toBeTruthy();
+    expect(within(screen.getByText("Checking").closest("tr")!).queryByText(/waiting for a check slot/)).toBeNull();
+    await user.click(screen.getByRole("link", { name: /Waiting/ }));
+    expect(await screen.findByText("waiting for a check slot (3 min ago)")).toBeTruthy();
   });
 });
 

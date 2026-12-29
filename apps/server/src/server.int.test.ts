@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
-import { driveIssue, loadConfig, runCommand, runDirOf, Store, type CommandRunner, type GithubPort, type ProjectContext, type PullRequestCheck } from "@factory/core";
+import { answersMarker, driveIssue, loadConfig, runCommand, runDirOf, Store, type CommandRunner, type GithubPort, type ProjectContext, type PullRequestCheck } from "@factory/core";
 import { factoryConfigSchema } from "@factory/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup, TRIAGE } from "../../../packages/core/test/driver-setup.js";
@@ -362,6 +362,40 @@ describe("runs", () => {
     });
   });
 
+  it("pauses and continues a run in whatever stage it is, shows it paused, and refuses a finished one", async () => {
+    const a = memoryProject("a");
+    a.store.upsertIssue(a.project.id, { number: 1, title: "Builds", body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+    a.store.setQueued(a.project.id, 1, true);
+    const going = a.store.createRun({ project_id: a.project.id, title: "Builds", issue_number: 1 });
+    a.store.writeState(going.id, "build");
+    const done = a.store.createRun({ project_id: a.project.id, title: "Done", issue_number: 2 });
+    a.store.writeState(done.id, "done");
+    const { app, hub } = server([a]);
+    const published: unknown[] = [];
+    hub.subscribe((p) => published.push(p.event));
+    const base = `/api/projects/${projectKey(a.root)}/runs`;
+
+    // No state to show: pausing means the same in any stage the run moved to since the page loaded.
+    const paused = await call(app, "POST", `${base}/${going.id}/pause`);
+    expect(paused.json()).toMatchObject({ run: { id: going.id, state: "build" }, already: false, driven: false });
+    expect(published).toContainEqual({ type: "changed", project: projectKey(a.root) });
+    const [row] = (await call(app, "GET", "/api/runs")).json();
+    expect(row).toMatchObject({ id: going.id, state: "build", pausedAt: a.store.getRun(going.id)!.paused_at });
+    expect((await call(app, "POST", `${base}/${going.id}/pause`)).json()).toMatchObject({ already: true });
+
+    const unpaused = await call(app, "POST", `${base}/${going.id}/unpause`);
+    expect(unpaused.json()).toMatchObject({ run: { paused_at: null }, wasPaused: true, continuation: "ready" });
+    expect((await call(app, "GET", "/api/runs")).json()[0]).not.toHaveProperty("pausedAt");
+
+    const refused = await call(app, "POST", `${base}/${done.id}/pause`);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().error).toMatch(/has ended \(it is done\)/);
+    // The same Origin and token checks as every other run action.
+    expect((await app.inject({ method: "POST", url: `${base}/${going.id}/pause`, payload: {}, headers: { host: HOST, ...AUTH, origin: "http://evil.example" } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: `${base}/${going.id}/pause`, payload: {}, headers: { host: HOST, origin: ORIGIN } })).statusCode).toBe(401);
+    expect(a.store.getRun(going.id)!.paused_at).toBeNull();
+  });
+
   it(
     "approves a waiting gate, leaving the run for the scheduler, and rejects and cancels with the service's rules",
     async () => {
@@ -449,6 +483,31 @@ describe("runs", () => {
     );
 
     it(
+      "says a run stopped at its budget, and approves it on with a raised budget",
+      async () => {
+        const { s, run, app, base } = waiting({ parked_from: "build" }, "budget reached: $2.00 of $1.50 (planning $2.00)", {
+          budget: { limit: "run", spentUsd: 2, maxUsd: 1.5, spend: {} },
+        });
+        const triage = s.store.startAgentRun({ run_id: run.id, role: "triage", model: "sonnet", session_id: null, log_dir: "/logs" });
+        s.store.finishAgentRun(triage.id, { status: "ok", cost_usd: 2 });
+        const shown = { state: "needs_human" };
+
+        expect((await call(app, "GET", base)).json().run).toMatchObject({ budgetReached: { limit: "run", spentUsd: 2, maxUsd: 1.5 } });
+        expect((await call(app, "POST", `${base}/approve`, { ...shown, budget: "4" })).json()).toEqual({ error: "budget must be a positive number." });
+        expect((await call(app, "POST", `${base}/approve`, { ...shown, roundBudget: -1 })).json()).toEqual({ error: "roundBudget must be a positive number." });
+        expect((await call(app, "POST", `${base}/approve`, { ...shown, budget: 1.9 })).json().error).toBe(
+          `Run ${run.id} would stop again at once: --budget $1.90 is not above the $2.00 it has spent.`,
+        );
+
+        const approved = await call(app, "POST", `${base}/approve`, { ...shown, budget: 4 });
+
+        expect(approved.json()).toMatchObject({ run: { state: "build" }, to: "build", raised: { run_usd: 4 } });
+        expect(s.store.listEvents(run.id).at(-1)?.data).toMatchObject({ raisedBudget: { run_usd: 4 } });
+      },
+      GIT_TEST_TIMEOUT,
+    );
+
+    it(
       "resumes a run waiting at a gate to an earlier stage with fresh loops, through the same checks as the other actions",
       async () => {
         const { s, run, app, base } = waiting({ parked_from: "review", waiting_gate: "review", review_rounds: 2, build_iterations: 1 }, "review round cap reached (3)");
@@ -513,7 +572,8 @@ describe("runs", () => {
         const answered = await call(app, "POST", `${base}/answer`, { ...shown, answer: "CSV, please." });
 
         expect(answered.json()).toMatchObject({ run: { state: "triage" }, continuation: "ready" });
-        expect(s.issueBody.text).toBe("Please add feature.txt.\n\n## Answers\n\nCSV, please.\n");
+        const round = s.store.listEvents(run.id).findLast((e) => e.to_state === "needs_info")!.id;
+        expect(s.issueBody.text).toBe(`Please add feature.txt.\n\n## Answers\n\n${answersMarker(run.id, round, "CSV, please.")}\nCSV, please.\n`);
         expect((await call(app, "POST", `${base}/answer`, shown)).statusCode).toBe(409);
       },
       GIT_TEST_TIMEOUT,

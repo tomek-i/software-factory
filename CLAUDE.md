@@ -14,6 +14,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `verdict.ts`: agent output headers (`verdictHeaderSchemas`), `parseVerdict`, findings, lessons
 - `capture.ts`: the capture agent's plan (`capturePlanSchema`), data only, same-origin paths
 - `registry.ts`: the per-user project list's file format (`registryFileSchema`)
+- `machine.ts`: this machine's settings file in `factoryDataDir` (`machineSettingsSchema`), such as `check_slots`
 - `snapshot.ts`: the `factory export` file (`snapshotSchema`), checked before an import writes anything
 - `settings.ts`: `SETTINGS`, every config setting with its label, help and kind, for the web app's Settings screen; a test fails when the schema gains a setting it lacks
 
@@ -24,6 +25,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `pipeline/stages/context.ts`: `StageContext`, what every stage gets (store, project, config, ports, run machine, the abort signal, and helpers such as `move`, `waitForHuman`, `escalate`, `loopBack`, `agentBase`); `DriverDeps`, `DriveOutcome`
 - `pipeline/shared.ts`: helpers that need no driver: `approveTarget`, `nextAfterTriage`, `runDirOf`, `prBody`, `verdictPath`, `runEvidence`, spec rounds, `readValid`, `section`; `pipeline/reviews.ts`: blocking findings, what the verifier must judge, the review notes posted as a PR review (`reviewNotes`, split inline or into the body by `diffLines`)
 - `pipeline/acceptance.ts`: the acceptance lens's criteria (`extractCriteria`), its result file, the PR checklist, and `tickMetCriteria`, which ticks the met ones on GitHub after the merge
+- `pipeline/budget.ts`: a run's spend by role group and its `budget.*` limits with a human's raises (`budgetReached`, `roundStarts`, `budgetLimits`); stages call `overBudget` (`pipeline/stages/context.ts`) before each agent turn
 - `pipeline/gates.ts`: `resolveGate`, which turns gate mode, agent decision and hard rules into proceed or wait
 - `pipeline/feedback.ts`: the PR's open review threads and failed optional checks the merge stage reads (`readOpenFeedback`), who `fix` may act on alone (`actionable`), and the report the builder gets (`feedbackReport`)
 - `pipeline/threads.ts`: the merge stage's answers to the factory's own review notes (`answerThreads`, then `postThreadAnswers` after the push), recorded in the run folder; the notes carry a `noteMarker` (`pipeline/reviews.ts`)
@@ -42,6 +44,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `security/scan.ts`: the `security-scan` review lens, the claude-security plugin's CLI (`findSecurityScan`, `runSecurityScan`) and its findings as a review (`securityScanReviewText`)
 - `config/load.ts`: parses config; `config/trusted.ts`: `trustedReader`, `loadTrustedConfig`; `config/reset.ts`: `resetConfigText`, behind `factory config reset`; `config/edit.ts`: `editConfigText`, which sets, adds or resets settings keeping comments
 - `gate/gate.ts`: the quality gate (`runQualityGate`); `gate/secrets.ts`: secret scan of the diff
+- `gate/slots.ts`: the machine-wide check slots (`takeCheckSlot`), lease files in `factoryDataDir` that every factory process takes turns on, and the run's wait marker (`checkSlotWaitOf`); `machine.ts`: `checkSlotCount`, from the machine settings file
 - `git/worktrees.ts`: creates and removes run worktrees in the repo's `.worktrees` folder; `git/commit-remote.ts`: `commitToRemote`, a commit pushed from a temporary worktree (lessons, settings)
 - `lessons/publish.ts`: the lessons PR (`publishLessons`)
 - `notify/`: notifications (`notify` in the config): `notify.ts` sends to ntfy, Telegram and webhooks (`notifyAll`, `NOTIFY_ENV_VARS` for the tokens, kept from agents and checks), `message.ts` writes the messages, `watch.ts` (`watchForNotifications`) sends them as a drive's runs move, from `driveIssue`; `service/notify.ts`: `sendTestNotification`, behind `factory notify test`
@@ -52,7 +55,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `service/waiting.ts`: `waitingOn`, what a run waiting for a human is stuck on (a loop cap, failed checks, a failed gate, confirmed findings); `service/checks.ts`: `runChecks` and `dismissAlert`, the human-only dismissal of a code scanning alert
 - `service/project.ts`: `openProject` for the repo containing a folder, `openRegisteredProject` for an entry in the project list
 - `registry.ts`: the per-user project list (`registerProject`, `listRegistered`, `unregisterProject`), in `factoryDataDir` (`github/attachments.ts`); writes take a lock file
-- `scheduler/`: `Scheduler` (`scheduler.ts`), which continues stopped runs and starts queued issues across projects within the limits, pausing on the usage limit, then runs due audits (`security.audit_schedule`, `auditDue`) in the slots left; `start-limit.ts`: `startLimit`, the rolling 24 hours behind `github.max_starts_per_day`, shared with the front ends that say it holds the queue; `child-drive.ts`: `childDrive`, which `factory serve` uses to drive each run in a child process (the hidden `factory drive-run`, `driveAsChild`) over IPC; `stop.ts` for `factory stop`; `workers.ts`: the running workers and live leases `factory upgrade` refuses to replace the factory under
+- `scheduler/`: `Scheduler` (`scheduler.ts`), which continues stopped runs and starts queued issues across projects within the limits, pausing on the usage limit, then runs due audits (`security.audit_schedule`, `auditDue`) in the slots left; every `github.poll_interval_sec` it also syncs each project with GitHub and sends `needs_info` runs answered there back to triage (`answerRun`); `start-limit.ts`: `startLimit`, the rolling 24 hours behind `github.max_starts_per_day`, shared with the front ends that say it holds the queue; `child-drive.ts`: `childDrive`, which `factory serve` uses to drive each run in a child process (the hidden `factory drive-run`, `driveAsChild`) over IPC; `stop.ts` for `factory stop`; `workers.ts`: the running workers and live leases `factory upgrade` refuses to replace the factory under
 - `util/`: `exec.ts` (`runCommand`), `process.ts` (`killTree`), `redact.ts` (`redactPaths`), `git.ts`, `spawn.ts` (`spawnAndWait`, for long commands such as narrate and the scan), `plugins.ts` (`newestPluginFile` in Claude Code's plugin cache)
 
 `packages/core/prompts/`: shipped role prompts. A repo overrides one with `.factory/prompts/<role>.md` on its default branch.

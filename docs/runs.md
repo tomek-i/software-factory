@@ -32,6 +32,24 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - Once your usage limit is hit, issues not started yet are left for later (see [The usage limit](#the-usage-limit)).
 - Ctrl+C stops all of them.
 
+## Check slots
+
+- The quality gate's checks of different runs take turns across the whole machine, so two test suites don't slow each other into timeouts.
+- That holds for every factory process on the machine: `factory serve` (and the runs it drives in child processes), `factory work` and `factory run`.
+- By default one run at a time runs its checks.
+  `check_slots` in the machine's `machine.json` allows more (see [Configuration: This machine](configuration.md#this-machine)).
+- This is separate from `concurrency.max_runs` and `--max-runs`, which limit runs per project, not checks per machine.
+- A run waiting for a slot says "waiting for a check slot" in `factory status`, in `factory run`'s output and in the web app's Runs and run detail.
+- The merge stage's run of the checks after merging the default branch waits for a slot the same way.
+- Each slot is a file in `check-slots/` in the factory's data folder (see [Stopping](#stopping)).
+  - Its holder renews it while the checks run.
+  - A holder that was killed frees its slot as soon as its process is seen to be gone, or within a minute at most.
+  - No cleanup by hand is needed.
+- Cancelling or stopping a run stops its wait at once.
+- Not done yet:
+  - A run waiting for its checks, or running them, still takes one of its project's run slots, so it can keep another run's agents from starting.
+  - Starting the app for screenshots and videos (see [Capture](capture.md)) doesn't take a check slot.
+
 ## Working through the queue
 
 `factory work` (and `factory serve`, which runs the same worker) keeps going until you stop it.
@@ -48,15 +66,34 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
   - a run interrupted with Ctrl+C or `factory stop --now`;
   - a run stopped by the usage limit.
 - A run started with `--unsafe` is left for you to continue with `factory run`.
+- A paused run is left alone until it is unpaused (see [Pausing a run](#pausing-a-run)).
 - Runs waiting for you (`needs_human`) or for the issue's author (`needs_info`) are never picked up.
-- The worker never sends a `needs_info` run back to triage.
-- To keep the worker off a run, unqueue its issue or cancel the run.
+- The worker sends a `needs_info` run back to triage only when the issue gets an answer on GitHub (see [Syncing with GitHub](#syncing-with-github)).
+- To keep the worker off a run, pause it, unqueue its issue or cancel the run.
 - Each issue is fetched from GitHub just before its run starts or continues, and work on one closed there stops.
 - An issue starts once per time it is queued.
   After its run failed, was rejected or cancelled, the worker leaves it alone.
   To try it again, `factory unqueue` and `factory queue` it, or `factory run` it.
 - Runs are driven exactly as with `factory run`: the same gates, [hard rules](pipeline.md#hard-rules) and trusted authors.
 - The worker never lifts hard rules (no `--unsafe`).
+
+### Syncing with GitHub
+
+- Every `github.poll_interval_sec` (default 120 seconds), per project, the worker does what `factory sync` and `factory status` do.
+  It syncs the issues, then finishes runs whose PR was merged or closed, or whose issue was closed, on GitHub, and cleans up their worktrees.
+  The interval is read from the config on the default branch.
+- New and closed issues show in `factory issues` and the web app's Backlog within one interval.
+- It then looks at each run waiting for answers (`needs_info`) whose issue is open and queued.
+  A comment posted on the issue after the questions sends the run back to triage, if its author is the issue's author or a [trusted author](trust.md#trusted-authors).
+  Anyone else's comment changes nothing.
+- The factory's own comments never count, even when it posts from a trusted account: they carry its hidden marker.
+- Triage reads the issue's description, not its comments, so the answers are added to the description under `## Answers` first, as the web app's **Answer** does.
+  Mentions in them are quoted, so nobody is notified.
+  Each round's answers carry a hidden marker for that round of questions, so a retry never adds them twice, while a later round's answers are always added.
+- A run started with `--unsafe`, or whose issue is not queued, is left waiting for you.
+- A sync that fails (network, rate limit, no GitHub repository) is said once and tried again next interval; it never stops the worker.
+- It keeps syncing while the usage limit pauses the runs, and stops syncing once the worker is stopping.
+- `factory work` prints a line only when something changed: new or closed issues, finished runs, or a run sent back to triage.
 
 ### Its limits
 
@@ -89,6 +126,25 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - A running worker keeps a file in `workers/` in the same folder, so `factory upgrade` knows not to replace the factory under it.
 - While `factory upgrade` checks and installs, it holds an `upgrading.json` there, and a worker refuses to start.
 
+### Pausing a run
+
+`factory pause <run>` stops one run and keeps it; `factory stop --now` stops every run of a worker and the worker itself.
+
+- The worker driving the run sees the pause within a few seconds, from any terminal or from the web app.
+- It kills the run's agent or the quality gate's check, with every process they started, on Windows too.
+- The run stays in the stage it was in: no round is lost, no loop counter goes up, and no failure is recorded.
+  The killed agent is recorded as `cancelled`, not as an error.
+- Its worktree, branch and PR are left as they are.
+- The worker gives the run back and goes on with its other runs; `factory serve` keeps serving.
+- Paused is a mark next to the run's state, not a state: `factory status` shows `build (paused)`, `factory show` says since when.
+- No worker continues a paused run, even after a restart, until it is unpaused.
+- `factory unpause <run>` clears the mark; the worker continues the run from the stage it was paused in at its next look.
+- `factory run <issue>` also continues a paused run, in that terminal: asking to run it is the word to continue.
+- A run waiting for you or for the issue's author can be paused too; only the mark is set.
+  Approving, resuming or answering it keeps it paused: `factory approve` and `factory resume` then say so instead of driving it.
+- Pausing a run that is already paused changes nothing; pausing a finished run is refused.
+- This pause is yours; the worker's own pause on the [usage limit](#the-usage-limit) is unrelated and lifts by itself.
+
 ## When a run stops for you
 
 A run stops for you (escalates) when:
@@ -96,6 +152,7 @@ A run stops for you (escalates) when:
 - a gate is set to `human`, or a [hard rule](pipeline.md#hard-rules) was hit;
 - an agent failed, or the builder said it was blocked;
 - a loop reached its cap, or stalled;
+- the run reached its [budget](pipeline.md#budget) (`budget reached` in `factory status`);
 - a required check failed, or review threads are open on the PR.
 
 `factory run` tells you why, and so do `factory status`, `factory show` and the web Inbox.
@@ -114,11 +171,15 @@ A run stops for you (escalates) when:
 ### Approve, resume, reject or cancel
 
 - `factory approve` lets a run waiting at a gate continue; `factory reject` ends it.
+- `factory approve <run> --budget <usd>` lets a run that stopped at its budget continue, with its run limit raised to `<usd>` for this run.
+  `--round-budget <usd>` raises its round limit; give both when both limits were reached.
+  See [Pipeline: Budget](pipeline.md#budget).
 - `factory resume` sends any run waiting for you, at a gate too, back to a stage.
   - It goes back to any stage up to where the run waits, or one step onward from there.
   - At a gate, sending it back to build with `-m "what to fix"` is the alternative to approving or rejecting it.
   - `--reset-loops` gives the build, review, spec and re-sync loops a fresh budget.
     Use it when a loop cap stopped the run: without it, the run stops again at once.
+  - It does not raise a spending budget: a run still over it stops again before its next agent turn.
 - `factory cancel` stops the run, its agent and its checks.
 - `factory approve` and `factory resume` carry on driving the run in the same terminal, as `factory run` would.
   With `--no-run` they only record the decision.

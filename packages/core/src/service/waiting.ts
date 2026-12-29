@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { isTerminal } from "@factory/shared";
+import { checkSlotWaitOf } from "../gate/slots.js";
+import type { BudgetLimit } from "../pipeline/budget.js";
 import { feedbackDataOf, feedbackFile, oneLine } from "../pipeline/feedback.js";
 import { bullets, readValid, runDirOf, section } from "../pipeline/shared.js";
 import type { Project, Run, RunEvent, Store } from "../store/store.js";
@@ -30,12 +32,21 @@ export interface WaitingFailure {
 export interface Waiting {
   /** Set when a loop cap stopped it, e.g. "review round cap reached (3)": resumed as is, it stops again at once. */
   capReached?: string;
+  /**
+   * Set when the run stopped at its budget ("budget reached"): the run's (`budget.run_usd`) or its
+   * current round's (`budget.round_usd`); `also` is the round's when both were reached. Resumed as is,
+   * it stops again before its next agent turn; `factory approve --budget` / `--round-budget` raise
+   * the limits for this run.
+   */
+  budgetReached?: { limit: BudgetLimit; spentUsd: number; maxUsd: number; also?: { limit: "round"; spentUsd: number; maxUsd: number } };
   failure?: WaitingFailure;
   /**
    * Its issue was closed on GitHub while its PR is still open (see reconcileWithGithub), so the work
    * was likely done elsewhere; cancelling it closes `pr` too.
    */
   issueClosed?: { pr: number };
+  /** At the quality gate (or the merge stage's re-run of it), every check slot on the machine is taken. */
+  checkSlot?: { since: string };
 }
 
 /** The move that parked the run for a human: the last one into needs_human. */
@@ -47,20 +58,41 @@ export function parkingEvent(events: RunEvent[]): RunEvent | undefined {
   return undefined;
 }
 
-/** What a run waiting for a human is stuck on; for a run that is not waiting, only whether its issue was closed. */
+/**
+ * What a run waiting for a human is stuck on; for a run that is not waiting, only whether its issue
+ * was closed and whether it waits for a check slot.
+ */
 export function waitingOn(store: Store, project: Project, run: Run): Waiting {
   const issueClosed =
     !isTerminal(run.state) && run.pr_number !== null && run.issue_number !== null && store.getIssue(project.id, run.issue_number)?.state === "closed"
       ? { issueClosed: { pr: run.pr_number } }
       : {};
   // A stopped run can have its issue closed too, and cancelling it closes its PR: say so whatever its state.
-  if (run.state !== "needs_human") return issueClosed;
+  if (run.state !== "needs_human") {
+    // Read from the run folder: the run may be driven by another process, such as a child of `factory serve`.
+    const checkSlot = run.state === "gate" || run.state === "merge" ? checkSlotWaitOf(runDirOf(project.repo_path, run.id)) : undefined;
+    return { ...issueClosed, ...(checkSlot ? { checkSlot } : {}) };
+  }
   const parked = parkingEvent(store.listEvents(run.id));
   if (!parked) return issueClosed;
   // The loops' guards word every cap the same way (capProblem in transitions.ts).
   const cap = /[a-z][a-z ]* cap reached \(\d+\)/.exec(parked.reason)?.[0];
   const failure = failureOf(runDirOf(project.repo_path, run.id), run, parked);
-  return { ...(cap ? { capReached: cap } : {}), ...(failure ? { failure } : {}), ...issueClosed };
+  const budget = budgetOf(parked);
+  return { ...(cap ? { capReached: cap } : {}), ...(budget ? { budgetReached: budget } : {}), ...(failure ? { failure } : {}), ...issueClosed };
+}
+
+/** The budget that parked the run, from the parking event's data (see StageContext.overBudget). */
+export function budgetOf(parked: RunEvent): Waiting["budgetReached"] {
+  const budget = (parked.data as { budget?: Partial<Record<string, unknown>> } | null)?.budget;
+  const { limit, spentUsd, maxUsd, also } = budget ?? {};
+  if ((limit !== "run" && limit !== "round") || typeof spentUsd !== "number" || typeof maxUsd !== "number") return undefined;
+  const round = also as Partial<Record<string, unknown>> | undefined;
+  const alsoRound =
+    limit === "run" && round?.limit === "round" && typeof round.spentUsd === "number" && typeof round.maxUsd === "number"
+      ? { also: { limit: "round" as const, spentUsd: round.spentUsd, maxUsd: round.maxUsd } }
+      : {};
+  return { limit, spentUsd, maxUsd, ...alsoRound };
 }
 
 function failureOf(dir: string, run: Run, parked: RunEvent): WaitingFailure | undefined {

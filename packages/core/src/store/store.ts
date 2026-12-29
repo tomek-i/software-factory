@@ -38,6 +38,11 @@ export interface Run {
   port_base: number | null;
   lease_owner: string | null;
   lease_expires_at: string | null;
+  /**
+   * When a human paused it (`factory pause`); null when it is not paused. A paused run keeps its
+   * state, and no worker drives it until the mark is cleared.
+   */
+  paused_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -494,6 +499,15 @@ export class Store {
     if (Object.keys(defined).length === 0) return;
     const sets = ["updated_at = @updated_at", ...Object.keys(defined).map((f) => `${f} = @${f}`)];
     this.db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = @id`).run({ ...defined, id, updated_at: now() });
+  }
+
+  /**
+   * Set or clear a run's pause mark. Setting it again keeps the time it was first paused. Not a state
+   * change: the run stays where it is, so this does not go through the state machine.
+   */
+  setPaused(id: string, paused: boolean): void {
+    if (paused) this.db.prepare("UPDATE runs SET paused_at = ? WHERE id = ? AND paused_at IS NULL").run(now(), id);
+    else this.db.prepare("UPDATE runs SET paused_at = NULL WHERE id = ?").run(id);
   }
 
   /**

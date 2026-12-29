@@ -1,4 +1,4 @@
-import { runFile, runOverview, type AgentUsage, type RunOverview } from "@factory/core";
+import { isPaused, runFile, runOverview, type AgentUsage, type RunOverview } from "@factory/core";
 import { withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
 import type { RunDeps } from "./runs.js";
@@ -7,9 +7,10 @@ function fileList(files: string[], style: Style): string {
   return files.length ? files.map((f) => `  ${style.detail(f)}`).join("\n") : "  (none)";
 }
 
-function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, questions, agents }: RunOverview, style: Style): string {
+function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFeedback, issueClosed, budgetReached, questions, agents }: RunOverview, style: Style): string {
   const lines = [`Run ${style.detail(run.id)}`, `  state:   ${style.state(run.state)}`];
   if (run.waiting_gate) lines.push(`  waiting: ${style.attention(`${run.waiting_gate} gate`)}`);
+  if (isPaused(run)) lines.push(`  paused:  ${style.attention(`since ${run.paused_at}`)} ${style.hint(`(\`factory unpause ${run.id}\` continues it)`)}`);
   // Times merging the default branch sent the run back to the builder, apart from review rounds (loops.max_resyncs).
   if (run.resync_rounds) lines.push(`  resyncs: ${run.resync_rounds}`);
   lines.push(
@@ -23,6 +24,17 @@ function overview({ run, issueTitle, runDir, hasRunDir, files, sections, openFee
       "",
       style.attention(`Issue #${run.issue_number} was closed on GitHub, so this work may be done elsewhere.`),
       style.hint(`\`factory cancel ${run.id}\` also closes PR #${issueClosed.pr} and deletes its branch.`),
+    );
+  }
+  if (budgetReached) {
+    lines.push(
+      "",
+      style.attention(budgetReached.reason),
+      style.hint(
+        `Raise it for this run with \`factory approve ${run.id} ${[budgetReached.limit, budgetReached.also?.limit]
+          .flatMap((limit) => (limit === "run" ? ["--budget <usd>"] : limit === "round" ? ["--round-budget <usd>"] : []))
+          .join(" ")}\`, or resume it as is with \`factory resume\`, which stops it again before its next agent turn.`,
+      ),
     );
   }
   // Before anything else: this is what the merge gate asks about.

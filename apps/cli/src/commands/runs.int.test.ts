@@ -1,5 +1,7 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runCommand, type CommandRunner } from "@factory/core";
+import { CHECK_SLOT_WAIT_FILE, runCommand, runDirOf, Store, type CommandRunner } from "@factory/core";
 import { reviewsPass } from "../../../../packages/core/test/helpers.js";
 import { BUILD, ESC, fakeGh, github, setup, strip, TRIAGE } from "../../test/runs-setup.js";
 import { createStyle, styleFor, type Style } from "../style.js";
@@ -61,6 +63,21 @@ describe("factory run", () => {
     expect(logs).toContain("intake -> triage  issue loaded");
     expect(logs).toMatch(/agent agent-\w+ builder ok \$0\.04/);
     expect(await runLogs(dir, "#12", { follow: true, intervalMs: 10 }, { print: () => undefined })).toMatch(/is needs_human/);
+  });
+
+  it("says when a run at the gate waits for a check slot another run on the machine holds", async () => {
+    const { run, queue, dir } = setup([{ output: TRIAGE }, BUILD, ...reviewsPass()]);
+    queue();
+    await run();
+    // As a run driven by another process (a child of `factory serve`) leaves it while it waits.
+    const store = new Store(join(dir, ".factory", "factory.db"));
+    const id = store.listRuns({})[0]!.id;
+    store.writeState(id, "gate", { waiting_gate: null });
+    store.close();
+    mkdirSync(runDirOf(dir, id), { recursive: true });
+    writeFileSync(join(runDirOf(dir, id), CHECK_SLOT_WAIT_FILE), JSON.stringify({ since: new Date().toISOString(), pid: process.pid }));
+
+    expect(runStatus(dir, {}, { github })).toMatch(/12-[\w-]+\s+#12\s+gate\s+b1 r1\s+\$0\.21\s+waiting for a check slot$/m);
   });
 
   it("follows the logs with the paths agents touch relative to the worktree or the repo", async () => {

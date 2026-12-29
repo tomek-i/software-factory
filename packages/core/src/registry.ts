@@ -176,9 +176,9 @@ function readLock(lock: string): { token: string; age: number } | undefined {
 /**
  * Moves a stale lock aside. A rename succeeds for one process only, so two processes that both
  * found it stale can't both proceed. If the lock was replaced by a live one in the meantime, it is
- * put back where it was.
+ * put back where it was. Also frees the quality gate's check slots (`gate/slots.ts`).
  */
-function takeOverStale(lock: string, staleToken: string, ourToken: string): void {
+export function takeOverStale(lock: string, staleToken: string, ourToken: string): void {
   const aside = `${lock}.${ourToken}.stale`;
   try {
     renameSync(lock, aside);

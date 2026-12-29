@@ -6,6 +6,7 @@ import { git, reviewsPass } from "../../../../packages/core/test/helpers.js";
 import { BUILD, closedPrs, github, issueStates, merged, setup, TRIAGE } from "../../test/runs-setup.js";
 import { CliError } from "../context.js";
 import { runApprove, runCancel, runReject, runResume, runStatus } from "./runs.js";
+import { runShow } from "./show.js";
 
 describe("approve / reject / cancel", () => {
   it("closes the run's PR on cancel once its issue was closed on GitHub", async () => {
@@ -36,6 +37,50 @@ describe("approve / reject / cancel", () => {
     expect(runStatus(dir, {}, { github })).toMatch(/\bbuild\b/);
     await expect(runApprove(dir, "#12", {})).rejects.toThrow(/not waiting at a gate \(it is build\)/);
     expect(() => runReject(dir, "#12", { message: "no" })).toThrow(CliError);
+  });
+
+  it("shows a run stopped at its budget, and raises the budget with approve --budget", async () => {
+    const { run, queue, dir } = setup([{ output: TRIAGE, costUsd: 2 }], "triage: auto", "budget:\n  run_usd: 1.5\n");
+    queue();
+    expect(await run()).toMatch(/budget reached: \$2\.00 of \$1\.50 \(planning \$2\.00\)/);
+
+    expect(runStatus(dir, {}, { github })).toMatch(/needs_human .*budget reached/);
+    const shown = runShow(dir, "#12");
+    expect(shown).toContain("budget reached: $2.00 of $1.50 (planning $2.00)");
+    expect(shown).toContain("--budget <usd>");
+
+    await expect(runApprove(dir, "#12", { budget: "lots" })).rejects.toThrow(new CliError('--budget wants a positive amount of USD, e.g. --budget 20 (got "lots").'));
+    await expect(runApprove(dir, "#12", {})).rejects.toThrow(/It stopped at its budget: raise it with --budget, or resume it\./);
+    await expect(runApprove(dir, "#12", { roundBudget: "0" })).rejects.toThrow(new CliError('--round-budget wants a positive amount of USD, e.g. --round-budget 20 (got "0").'));
+    expect(await runApprove(dir, "#12", { budget: "$5", run: false })).toMatch(/^Budget raised to \$5\.00 for 12-[\w-]+; it moves to build\./);
+    await expect(runApprove(dir, "#12", { budget: "6" })).rejects.toThrow(/did not stop at its budget \(it is build\)/);
+  });
+
+  it("updates the status labels when a raised budget lets the run go on", async () => {
+    const { run, queue, dir } = setup([{ output: TRIAGE, costUsd: 2 }], "triage: auto", "budget:\n  run_usd: 1.5\ngithub:\n  status_labels: true\n");
+    queue();
+    await run();
+    const added: string[][] = [];
+
+    await runApprove(dir, "#12", { budget: "5", run: false }, { github: { ...github, setIssueLabels: (_issue, labels) => void added.push(labels.add) } });
+
+    expect(added).toEqual([["factory", "factory:in-progress"]]);
+  });
+
+  it("prints a warning when the status labels cannot be set, and acts all the same", async () => {
+    const { run, queue, dir } = setup([{ output: TRIAGE }], "triage: human", "github:\n  status_labels: true\n");
+    queue();
+    await run();
+    const noLabels = {
+      ...github,
+      setIssueLabels: () => {
+        throw new Error("gh issue edit failed: 'factory' not found");
+      },
+    };
+
+    const approved = await runApprove(dir, "#12", { run: false }, { github: noLabels });
+    expect(approved).toMatch(/^Approved the triage gate of 12-[\w-]+; it moves to build\.\nwarning: status labels of issue #12 not set: gh issue edit failed: 'factory' not found\n/);
+    expect(runCancel(dir, "#12", {}, { github: noLabels })).toMatch(/^Cancelled 12-[\w-]+\.\nwarning: status labels of issue #12 not set/);
   });
 
   it("keeps driving the run after an approval", async () => {
@@ -151,7 +196,7 @@ describe("approve / reject / cancel", () => {
       };
 
     const [first, second] = ids as [string, string];
-    expect(runReject(dir, first, { message: "not now" }, runner(false))).toContain(`Deleted its screenshots release factory-media-${first}.`);
+    expect(runReject(dir, first, { message: "not now" }, { run: runner(false) })).toContain(`Deleted its screenshots release factory-media-${first}.`);
     expect(gh).toEqual([["release", "delete", `factory-media-${first}`, "--yes", "-R", "o/r"]]);
     expect(existsSync(join(runs, first, MEDIA_MARKER))).toBe(false);
 

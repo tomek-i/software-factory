@@ -21,6 +21,7 @@ The web app's [Settings screen](web-mode.md#settings) shows every setting and sa
 | [`hard_rules`](#hard_rules) | Changes that always stop for you |
 | [`merge`](#merge) | How and when the PR is merged |
 | [`loops`](#loops) | How often a run may go back to an earlier stage |
+| [`budget`](#budget) | What a run's agents may spend before it stops for you |
 | [`reviews`](#reviews) | Which review lenses run |
 | [`security`](#security) | The deep security scan of each change, and `factory audit` |
 | [`models`](#models) | Which model and effort each agent uses |
@@ -116,6 +117,25 @@ A loop sends a run back to an earlier stage. Each has a cap; at the cap the run 
 | `max_review_rounds` | 3 | confirmed review findings sending the build back |
 | `max_resyncs` | 3 | the merge stage sending the build back: conflicts, failed re-checks, open feedback with `fix` |
 
+## budget
+
+What a run's agents may spend, in USD, before the run stops for you.
+Both are unset by default: no limit.
+
+| Setting | Default | Limits |
+|---|---|---|
+| `run_usd` | unset | what all of the run's agent turns cost together |
+| `round_usd` | unset | what the current round's agent turns cost |
+
+- Try 3 to 5 times your median run cost, which `factory cost` shows.
+- The cost is what Claude Code reports for each agent turn, as `factory cost` sums it.
+- A round starts when the run moves into build: its first build, or a loop or a human sending it back there.
+  Sending a run back to build after it stopped in build, or after it stopped at its budget, carries on the same round.
+  So resuming never resets a round's spend; only raising its limit lets the run go on.
+  Before the first build, the planning turns (triage, refine, the spec critic) are the current round.
+- The deep security scan (`security.scan_when`) runs outside the agents the factory counts, so its cost is not in either limit.
+- When and how a run stops at its budget: [Pipeline: Budget](pipeline.md#budget).
+
 ## builder
 
 | Setting | Default | Meaning |
@@ -174,6 +194,7 @@ The model and effort for each agent role and review lens, with overrides by the 
 ## concurrency
 
 - `max_runs` (default 2): how many runs `factory run` drives at once, and how many the worker drives per project.
+- How many runs on the machine run their checks at once is a setting of the machine, not of the repo: see [This machine](#this-machine).
 
 ## trust
 
@@ -186,13 +207,30 @@ Whose issues and comments count as the spec. See [Trust](trust.md).
   Every started run counts, cancelled and rejected ones included.
   When it holds queued issues back, `factory status`, `factory issues`, `factory work` and the web app (header, Inbox and Backlog) say so, and when the next one can start.
   See [Its limits](runs.md#its-limits).
-- `poll_interval_sec` is accepted but not used yet.
+- `poll_interval_sec` (default 120, at least 30): how often `factory work` and `factory serve` sync each project with GitHub.
+  Each time they sync the issues, finish runs whose PR or issue was closed there, and send back to triage the runs whose questions were answered on the issue.
+  See [Syncing with GitHub](runs.md#syncing-with-github).
 
 ### Status labels
 
 - With `github.status_labels: true`, the factory mirrors a run's status onto its issue as labels.
 - The labels are `factory`, `factory:in-progress`, `factory:needs-info`, `factory:needs-human` and `factory:unsafe`.
 - `github.label_prefix` sets the prefix (default `factory`).
+- A run in a working stage (intake to learn) puts `factory` and `factory:in-progress` on its issue.
+- A run waiting for its author's answers puts `factory` and `factory:needs-info` on it.
+- A run waiting for a human puts `factory` and `factory:needs-human` on it.
+- A run started with `--unsafe` adds `factory:unsafe` until it finishes.
+- Only one status shows at a time: each change removes the factory's other status labels.
+- A finished run (done, rejected, failed or cancelled) has all five removed.
+- The labels are set when a drive starts or continues a run, on every move after that, and after a human's approve, resume, answer, reject, dismiss or cancel.
+  A run that reconcile finishes, because its PR or issue was closed or merged on GitHub, has them removed too.
+- A queued issue with no run yet gets no label.
+- Whether they are on, and the prefix, are read from the config on the default branch.
+- The issue's other labels are never touched.
+- Setting a label is best effort: a failure, such as a label `factory init` has not created, only warns.
+  A drive shows the warning as an event on the run; the CLI prints it after the action.
+  The run moves exactly as it would without labels.
+- With `status_labels` off, the factory sets and removes no label at all.
 - They are display-only and never read as input.
   Work is picked locally, never from GitHub labels, so nobody on GitHub can feed issues into your factory.
 - `factory init --labels` turns them on and creates the labels.
@@ -204,6 +242,24 @@ Messages by ntfy, Telegram or a webhook when a run needs you, fails or merges.
 No targets by default.
 Tokens come from environment variables, never from this file.
 See [Notifications](notifications.md).
+
+## This machine
+
+Some limits belong to the machine rather than to a repo, because every factory process on it must agree on them.
+They live in `machine.json` in the factory's data folder, not in `.factory/config.yaml`:
+`%LOCALAPPDATA%\software-factory\machine.json` on Windows, `$XDG_CONFIG_HOME/software-factory/machine.json` elsewhere (`~/.config/software-factory/machine.json`), or in `FACTORY_DATA_DIR`.
+
+```json
+{ "check_slots": 2 }
+```
+
+- `check_slots` (default 1, at most 16): how many runs on this machine may run their quality gate checks at once (see [Check slots](runs.md#check-slots)).
+  - It counts across every project and every factory process: `factory serve`, `factory work` and `factory run`.
+  - It is separate from `concurrency.max_runs` and `--max-runs`.
+  - The environment variable `FACTORY_CHECK_SLOTS` overrides it for the processes that inherit it.
+- A missing or invalid file means the defaults.
+  A run that has to wait for a check slot says so when the file or `FACTORY_CHECK_SLOTS` was not valid.
+- A change applies to the next run that reaches the gate.
 
 ## What steers the agents
 

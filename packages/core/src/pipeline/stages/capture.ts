@@ -60,8 +60,12 @@ export async function capture(ctx: StageContext, run: Run): Promise<StepResult> 
     }
     if (ctx.load(run.id).state !== run.state) return undefined; // cancelled while the app ran
     outcome.restored = restoreWorktree(ctx, worktree);
+    // Paused while the app ran: the capture was cut short, so nothing of it is published.
+    if (ctx.paused(run.id)) return ctx.stopPaused(run);
     await uploadMedia(ctx, run, outcome);
     if (ctx.load(run.id).state !== run.state) return undefined; // cancelled while the media uploaded
+    // Paused while the media uploaded: the PR's description waits for the capture that runs after the unpause.
+    if (ctx.paused(run.id)) return ctx.stopPaused(run);
   }
 
   writeFileSync(join(roundDir, "capture-report.md"), renderCaptureReport(outcome));
@@ -107,6 +111,7 @@ async function capturePlan(ctx: StageContext, run: Run, worktree: Worktree, roun
   } catch (err) {
     return { problem: `could not prepare the change for the capture agent: ${(err as Error).message}` };
   }
+  if (ctx.overBudget(run)) return { stop: undefined };
   const files = writeRoleFiles(dir, "capture", rolePrompt("capture", ctx.deps.read), permissionProfile("capture", { runDirFromCwd: relative(worktree.path, dir), outputFile }));
   const turn = await runTurn({
     run: ctx.deps.runAgent,
@@ -144,6 +149,7 @@ async function capturePlan(ctx: StageContext, run: Run, worktree: Worktree, roun
   }
   if (turn.status === "failed" && turn.agent.outcome.kind === "rate_limited") return { stop: ctx.agentTrouble(run, "capture", turn) };
   if (ctx.load(run.id).state !== run.state) return { stop: undefined };
+  if (ctx.paused(run.id)) return { stop: ctx.stopPaused(run) };
   return { problem: ctx.troubleReason("capture agent", turn) };
 }
 

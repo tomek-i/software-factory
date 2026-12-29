@@ -60,6 +60,8 @@ export async function review(ctx: StageContext, run: Run): Promise<StepResult> {
     if (!criteria.length || answered) recordAcceptance(roundDir, criteria, answered);
   }
   const agents = pending.filter((lens) => lens !== "security-scan" && (lens !== "acceptance" || !readReview(roundDir, lens)));
+  // Once for all the lenses, which start together; the scan waits with them.
+  if (agents.length && ctx.overBudget(run)) return undefined;
   // The deep scan is a command, not an agent turn: it runs next to the lenses and writes its review itself.
   const scanning = pending.includes("security-scan") ? securityScanLens(ctx, run, issue, worktree, roundDir, base) : Promise.resolve();
   const [turns] = await Promise.all([
@@ -122,6 +124,7 @@ export async function review(ctx: StageContext, run: Run): Promise<StepResult> {
     // A valid judgement from an earlier attempt at this round (e.g. before a usage limit) stands.
     verified = readValid("verify", verifyFile, validate);
     if (!verified) {
+      if (ctx.overBudget(run)) return undefined;
       const turn = await verifyTurn(ctx, run, issue, worktree, blocking, { outputFile: verifyFile, validate, base, commit, changeFile });
       if (turn.status !== "ok") return ctx.agentTrouble(run, "verifier", turn);
       verified = turn.verdict;

@@ -10,12 +10,16 @@ import {
   FactoryEvents,
   findRun,
   heldStartLimit,
+  isPaused,
+  pauseRun,
+  raisedText,
   reconcileAndSweep,
   rejectRun,
   reportLines,
   resumeRun,
   runCost,
   trustedConfig,
+  unpauseRun,
   waitingOn,
   type CommandRunner,
   type DriveOutcome,
@@ -26,6 +30,7 @@ import {
   type Run,
   type ServiceContext,
   type Store,
+  type Waiting,
 } from "@factory/core";
 import { isTerminal, type Gate, type RunState } from "@factory/shared";
 import { CliError, withProject, withProjectAsync } from "../context.js";
@@ -66,6 +71,10 @@ export function formatEvent(event: FactoryEvent, style: Style): string | undefin
       const result = style.check(event.passed, event.passed ? "passed" : "FAILED");
       return `[gate] ${event.name}: ${result} ${style.detail(`(${(event.durationMs / 1000).toFixed(1)}s)`)}`;
     }
+    case "gate:wait":
+      return `[gate] ${style.attention("waiting for a check slot")}: another run on this machine is running its checks`;
+    case "gate:slot":
+      return "[gate] got a check slot";
     case "info":
       return `    ${event.message}`;
   }
@@ -100,6 +109,9 @@ export function describeOutcome(outcome: DriveOutcome, run: Run, issue: number, 
     case "rate_limited":
       return `${style.agent("rate_limited", "Usage limit reached")}${outcome.resetsAt ? ` ${style.detail(`(resets ${outcome.resetsAt})`)}` : ""}. Run \`factory run ${issue}\` again after that; the run continues where it stopped.`;
     case "stopped":
+      if (outcome.paused) {
+        return `Run ${id} is ${style.attention("paused")} in ${style.state(outcome.state)}. Continue it with \`factory unpause ${run.id}\`, or here with \`factory run ${issue}\`.`;
+      }
       return `Run ${id} stopped in ${style.state(outcome.state)}: ${outcome.reason}`;
   }
 }
@@ -131,7 +143,8 @@ export async function runRun(cwd: string, values: string[], options: { unsafe?: 
       for (const line of reportLines(reconcileAndSweep(ctx.store, ctx.project, ctx.config, deps))) (deps.print ?? console.log)(line);
       if (numbers.length === 1) {
         queueForRun(ctx, numbers[0]!, deps);
-        return (await driveAndReport(ctx, numbers[0]!, options, deps)).message;
+        // Typing `factory run` is the word to continue a paused run.
+        return (await driveAndReport(ctx, numbers[0]!, { ...options, unpause: true }, deps)).message;
       }
       return runMany(ctx, numbers, options, deps);
     },
@@ -170,7 +183,7 @@ async function runMany(ctx: ServiceContext, numbers: number[], options: { unsafe
   const worker = async () => {
     for (let n = pending.shift(); n !== undefined; n = pending.shift()) {
       try {
-        const { message, outcome } = await driveAndReport(ctx, n, options, depsFor(n));
+        const { message, outcome } = await driveAndReport(ctx, n, { ...options, unpause: true }, depsFor(n));
         if (outcome.kind === "rate_limited") limited = true;
         results.set(n, prefix(n)(message));
       } catch (err) {
@@ -215,7 +228,7 @@ function onSigint() {
 async function driveAndReport(
   ctx: ServiceContext,
   number: number,
-  options: { unsafe?: boolean },
+  options: { unsafe?: boolean; unpause?: boolean },
   deps: RunDeps,
 ): Promise<{ message: string; outcome: DriveOutcome }> {
   const print = deps.print ?? console.log;
@@ -242,6 +255,9 @@ async function driveAndReport(
           case "unsafe_ignored":
             print(`--unsafe ignored: run ${notice.runId} already exists without it.`);
             return;
+          case "unpaused":
+            print(`Run ${style.detail(notice.runId)} was paused; continuing it.`);
+            return;
           case "started":
             print(`Run ${style.detail(notice.run.id)} (${style.state(notice.run.state)}) for #${number} ${notice.issue.title}`);
             // Ctrl+C: stop this process's agent and give the lease back so the run can be continued right away.
@@ -259,6 +275,28 @@ async function driveAndReport(
     }
   }
 }
+
+/** What `factory status` says a run waits on. */
+function waitingCell(run: Run, waiting: Waiting): string {
+  // A closed issue outranks the gate: the work may be done elsewhere (see `factory show`).
+  return [
+    run.waiting_gate,
+    waiting.budgetReached ? `${waiting.budgetReached.limit === "run" ? "budget" : "round budget"} reached` : undefined,
+    waiting.issueClosed ? "issue closed" : undefined,
+    waiting.checkSlot ? "waiting for a check slot" : undefined,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** `--budget` and `--round-budget`: a positive amount of USD, with or without the dollar sign. */
+function parseBudget(flag: string, value: string): number {
+  const amount = Number(value.trim().replace(/^\$/, ""));
+  if (!value.trim() || !Number.isFinite(amount) || amount <= 0) throw new CliError(`${flag} wants a positive amount of USD, e.g. ${flag} 20 (got "${value}").`);
+  return amount;
+}
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** `factory status`: one line per run, after finishing runs whose PR was merged or closed on GitHub. */
 export function runStatus(cwd: string, options: { all?: boolean } = {}, deps: Pick<RunDeps, "run" | "style" | "github"> = {}): string {
@@ -278,11 +316,10 @@ export function runStatus(cwd: string, options: { all?: boolean } = {}, deps: Pi
       const rows = runs.map((r) => [
         r.id,
         r.issue_number ? `#${r.issue_number}` : "-",
-        r.state,
+        isPaused(r) ? `${r.state} (paused)` : r.state,
         `b${r.build_iterations + 1} r${r.review_rounds + 1}${r.resync_rounds ? `, ${r.resync_rounds} re-sync${r.resync_rounds > 1 ? "s" : ""}` : ""}`,
         `$${runCost(store, r.id).toFixed(2)}`,
-        // A closed issue outranks the gate: the work may be done elsewhere (see `factory show`).
-        [r.waiting_gate, waitingOn(store, project, r).issueClosed ? "issue closed" : undefined].filter(Boolean).join(", "),
+        waitingCell(r, waitingOn(store, project, r)),
       ]);
       const widths = header.map((_, i) => Math.max(...[header, ...rows].map((row) => row[i]!.length)));
       // Widths and padding come from the plain text; only the cell content is styled, never the padding.
@@ -360,6 +397,8 @@ export async function runLogs(
         if (!busy && (isTerminal(current.state) || current.state === "needs_human" || current.state === "needs_info")) {
           return `Run ${style.detail(run.id)} is ${style.state(current.state)}.`;
         }
+        // Nothing moves it until someone unpauses it.
+        if (!busy && isPaused(current)) return `Run ${style.detail(run.id)} is ${style.attention("paused")} in ${style.state(current.state)}.`;
         await new Promise((r) => setTimeout(r, options.intervalMs ?? 1000));
       }
     },
@@ -376,6 +415,8 @@ async function continueRun(ctx: ServiceContext, run: Run, to: RunState, done: st
   if (next === "ended") return done;
   // Set: continuation says "ended" for a run without an issue.
   const issue = run.issue_number!;
+  // Driving it here would unpause it: that is for the person to say.
+  if (next === "paused") return `${done}\nThe run is paused, so it was not continued. Continue it with \`factory unpause ${run.id}\`, or here with \`factory run ${issue}\`.`;
   if (options.run === false) return `${done}\nContinue with \`factory run ${issue}\`.`;
   if (next === "not_queued") {
     return `${done}\nIssue #${issue} is no longer queued, so the run was not continued. \`factory run ${issue}\` queues it again and continues.`;
@@ -384,18 +425,24 @@ async function continueRun(ctx: ServiceContext, run: Run, to: RunState, done: st
   return (await driveAndReport(ctx, issue, {}, deps)).message;
 }
 
-/** `factory approve <run>`: let a run waiting at a gate continue, and keep driving it unless --no-run. */
+/**
+ * `factory approve <run>`: let a run waiting at a gate continue, or with --budget one that stopped at
+ * its budget, and keep driving it unless --no-run.
+ */
 export async function runApprove(
   cwd: string,
   ref: string,
-  options: { message?: string; run?: boolean },
+  options: { message?: string; budget?: string; roundBudget?: string; run?: boolean },
   deps: RunDeps = {},
 ): Promise<string> {
   return withProjectAsync(
     cwd,
     async (ctx) => {
-      const { run, gate, to } = approveRun(ctx, ref, options, deps.run);
-      const done = `Approved the ${gate} gate of ${run.id}; it moves to ${to}.`;
+      const budget = options.budget === undefined ? undefined : parseBudget("--budget", options.budget);
+      const roundBudget = options.roundBudget === undefined ? undefined : parseBudget("--round-budget", options.roundBudget);
+      const { run, gate, to, raised, labelWarning } = approveRun(ctx, ref, { message: options.message, budget, roundBudget }, deps);
+      const moved = raised ? `${capitalize(raisedText(raised))} for ${run.id}; it moves to ${to}.` : `Approved the ${gate} gate of ${run.id}; it moves to ${to}.`;
+      const done = `${moved}${describeLabelWarning(labelWarning)}`;
       return continueRun(ctx, run, to, done, options, deps);
     },
     deps.run,
@@ -416,9 +463,54 @@ export async function runResume(
   return withProjectAsync(
     cwd,
     async (ctx) => {
-      const { run, to } = resumeRun(ctx, ref, options, deps.run);
+      const { run, to, labelWarning } = resumeRun(ctx, ref, options, deps);
       const loops = options.resetLoops ? " with a fresh loop budget" : "";
-      return continueRun(ctx, run, to, `Resumed ${run.id} to ${to}${loops}.`, options, deps);
+      return continueRun(ctx, run, to, `Resumed ${run.id} to ${to}${loops}.${describeLabelWarning(labelWarning)}`, options, deps);
+    },
+    deps.run,
+  );
+}
+
+/** A line for the command's output when the run's status labels could not be set, or "". */
+function describeLabelWarning(warning: string | undefined): string {
+  return warning ? `\nwarning: ${warning}` : "";
+}
+
+/**
+ * `factory pause <run>`: stop driving one run and keep it. The worker driving it kills its agent or
+ * checks within seconds and carries on with its other runs; no worker continues it until it is unpaused.
+ */
+export function runPause(cwd: string, ref: string, deps: Pick<RunDeps, "run"> = {}): string {
+  return withProject(
+    cwd,
+    (ctx) => {
+      const { run, already, driven } = pauseRun(ctx, ref);
+      const unpause = `Continue it with \`factory unpause ${run.id}\`.`;
+      if (already) return `Run ${run.id} is already paused. ${unpause}`;
+      if (run.state === "needs_human" || run.state === "needs_info") {
+        return `Paused ${run.id}; it still waits for ${run.state === "needs_info" ? "its author" : "you"}, and stays paused once you decide. ${unpause}`;
+      }
+      const stops = driven ? " Its worker stops its agent or checks within a few seconds." : "";
+      return `Paused ${run.id} in ${run.state}.${stops} Its worktree, branch and PR are kept. ${unpause}`;
+    },
+    deps.run,
+  );
+}
+
+/** `factory unpause <run>`: clear the pause mark, so `factory work` or `factory serve` continues the run. */
+export function runUnpause(cwd: string, ref: string, deps: Pick<RunDeps, "run"> = {}): string {
+  return withProject(
+    cwd,
+    (ctx) => {
+      const { run, wasPaused, next } = unpauseRun(ctx, ref);
+      if (!wasPaused) return `Run ${run.id} is not paused.`;
+      const done = `Unpaused ${run.id}.`;
+      if (next === "ended") return done;
+      const issue = run.issue_number!;
+      if (run.state === "needs_human" || run.state === "needs_info") return `${done} It still waits for ${run.state === "needs_info" ? "its author" : "you"}.`;
+      if (next === "not_queued") return `${done} Issue #${issue} is no longer queued, so no worker continues it; \`factory run ${issue}\` queues it again and continues.`;
+      if (next === "unsafe") return `${done} It was started with --unsafe, so only \`factory run ${issue}\` continues it.`;
+      return `${done} \`factory work\` or \`factory serve\` continues it from ${run.state}, or \`factory run ${issue}\` here.`;
     },
     deps.run,
   );
@@ -432,15 +524,15 @@ function describeMedia(media: DroppedMedia | undefined): string {
 }
 
 /** `factory reject <run> -m <why>`: end a run waiting at a gate. */
-export function runReject(cwd: string, ref: string, options: { message: string }, run?: CommandRunner): string {
+export function runReject(cwd: string, ref: string, options: { message: string }, deps: Pick<RunDeps, "run" | "github"> = {}): string {
   return withProject(
     cwd,
     (ctx) => {
-      const rejected = rejectRun(ctx, ref, options, run);
+      const rejected = rejectRun(ctx, ref, options, deps);
       const cleaned = rejected.cleaned.map((l) => `\n${l}`).join("");
-      return `Rejected ${rejected.run.id} at the ${rejected.gate} gate.${describeMedia(rejected.media)}${cleaned}`;
+      return `Rejected ${rejected.run.id} at the ${rejected.gate} gate.${describeLabelWarning(rejected.labelWarning)}${describeMedia(rejected.media)}${cleaned}`;
     },
-    run,
+    deps.run,
   );
 }
 
@@ -457,7 +549,7 @@ export function runCancel(cwd: string, ref: string, options: { message?: string 
       const stopped = count ? ` Stopped ${count} agent process${count > 1 ? "es" : ""}.` : "";
       // Its issue was closed on GitHub, so its PR went with it.
       const pr = closedPr === undefined ? "" : `\nClosed PR #${closedPr} and deleted its branch: the issue was closed on GitHub.`;
-      return `Cancelled ${cancelled.run.id}.${stopped}${describeMedia(cancelled.media)}${pr}${cancelled.cleaned.map((l) => `\n${l}`).join("")}`;
+      return `Cancelled ${cancelled.run.id}.${stopped}${describeLabelWarning(cancelled.labelWarning)}${describeMedia(cancelled.media)}${pr}${cancelled.cleaned.map((l) => `\n${l}`).join("")}`;
     },
     deps.run,
   );
