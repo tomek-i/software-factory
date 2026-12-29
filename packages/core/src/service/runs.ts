@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isTerminal, isTrustedIssue, STAGES, type FactoryConfig, type Gate, type RunState } from "@factory/shared";
@@ -122,6 +123,8 @@ export type DriveNotice =
   | { type: "no_checks" }
   /** `unsafe` was asked for, but the run already existed without it. */
   | { type: "unsafe_ignored"; runId: string }
+  /** The run was paused; asking to run its issue is the human's word to continue it, so the mark was cleared. */
+  | { type: "unpaused"; runId: string }
   /**
    * The run is about to be driven. `stop` kills its running agents and gives the lease back, so
    * the run can be continued right away (e.g. on Ctrl+C); it is only valid until driveIssue returns.
@@ -150,6 +153,11 @@ export interface DriveOptions {
   runId?: string;
   /** Send a run waiting for its author's answers back to triage (default). `factory run` means "they answered"; a scheduler can't know. */
   retriage?: boolean;
+  /**
+   * A person asked to run the issue (`factory run`): that continues its run if it is paused. Without
+   * it a paused run is not driven, whoever picked it.
+   */
+  unpause?: boolean;
 }
 
 export interface Driven {
@@ -189,9 +197,18 @@ export async function driveIssue(ctx: ServiceContext, number: number, options: D
     if (!(STAGES as readonly string[]).includes(picked.state)) {
       return { outcome: { kind: "stopped", state: picked.state, reason: `the run is ${picked.state} now, not in a working stage` }, run: picked };
     }
+    // Paused since it was picked: only a person continues it.
+    if (picked.paused_at !== null) return { outcome: { kind: "stopped", state: picked.state, reason: "the run is paused", paused: true }, run: picked };
     run = picked;
   } else {
     run = driver.startRun(number, { unsafe: options.unsafe });
+    if (run.paused_at !== null) {
+      if (!options.unpause) return { outcome: { kind: "stopped", state: run.state, reason: "the run is paused", paused: true }, run };
+      // A person asked to run this issue: that continues its paused run.
+      store.setPaused(run.id, false);
+      run = store.getRun(run.id)!;
+      deps.onNotice?.({ type: "unpaused", runId: run.id });
+    }
   }
   if (options.unsafe && !run.unsafe) deps.onNotice?.({ type: "unsafe_ignored", runId: run.id });
   // Started before the retriage below, so its move is labelled too; stopped once the drive returns.
@@ -230,14 +247,65 @@ export function releaseRun(store: Store, runId: string, owner: string): void {
 
 /**
  * Whether a run a human just sent on to `to` can be driven further now: not when it ended or has
- * no issue, and not when its issue is no longer queued. Not re-queued here: the issue may have
- * been unqueued on purpose, or closed on GitHub since. A run started with --unsafe is never carried
- * on by the worker (`unsafe`): someone watching drives it with `factory run`.
+ * no issue, not while it is paused, and not when its issue is no longer queued. Not re-queued here:
+ * the issue may have been unqueued on purpose, or closed on GitHub since. A run started with
+ * --unsafe is never carried on by the worker (`unsafe`): someone watching drives it with `factory run`.
  */
-export function continuation(store: Store, project: Project, run: Run, to: RunState): "ended" | "not_queued" | "unsafe" | "ready" {
+export function continuation(store: Store, project: Project, run: Run, to: RunState): "ended" | "paused" | "not_queued" | "unsafe" | "ready" {
   if (isTerminal(to) || run.issue_number === null) return "ended";
+  if (run.paused_at !== null) return "paused";
   if (!store.getIssue(project.id, run.issue_number)?.queued_at) return "not_queued";
   return run.unsafe ? "unsafe" : "ready";
+}
+
+/** Whether the run is paused (`factory pause`). A run that ended since is not: the mark means nothing there. */
+export function isPaused(run: Pick<Run, "paused_at" | "state">): boolean {
+  return run.paused_at !== null && !isTerminal(run.state);
+}
+
+export interface Paused {
+  /** The run as it is now. */
+  run: Run;
+  /** It was paused already: nothing changed. */
+  already: boolean;
+  /** A worker holds it: its agent or checks are stopped within seconds, by that worker. */
+  driven: boolean;
+}
+
+/**
+ * Pause a run: no worker drives it until it is unpaused, and the one driving it now stops it within
+ * seconds (its watch sees the mark, kills the running agent or check with its process tree, and
+ * gives the lease back). The run keeps its state, rounds, worktree, branch and PR. Pausing a run
+ * that waits for a human, or is paused already, only sets the mark; a finished run is refused.
+ */
+export function pauseRun(ctx: ServiceContext, ref: string): Paused {
+  const { store, project } = ctx;
+  const target = findRun(store, project, ref);
+  // Checked and set together, so a run that ends meanwhile is never marked.
+  const ended = store.transaction(() => {
+    const current = store.getRun(target.id)!;
+    if (isTerminal(current.state)) return current.state;
+    store.setPaused(current.id, true);
+    return undefined;
+  });
+  if (ended) throw new ServiceError(`Run ${target.id} has ended (it is ${ended}); there is nothing to pause.`);
+  const run = store.getRun(target.id)!;
+  const driven = run.lease_expires_at !== null && run.lease_expires_at > new Date().toISOString();
+  return { run, already: target.paused_at !== null, driven };
+}
+
+/**
+ * Clear a run's pause mark: a worker (`factory work`, `factory serve`) continues it from the stage it
+ * was paused in, as it continues any stopped run; a run waiting for a human keeps waiting. `next` says
+ * whether a worker can take it (see continuation). Unpausing a run that is not paused changes nothing.
+ */
+export function unpauseRun(ctx: ServiceContext, ref: string): { run: Run; wasPaused: boolean; next: ReturnType<typeof continuation> } {
+  const { store, project } = ctx;
+  const target = findRun(store, project, ref);
+  store.setPaused(target.id, false);
+  const run = store.getRun(target.id)!;
+  // A mark left on a run that ended since was not a pause: nothing could drive it anyway.
+  return { run, wasPaused: isPaused(target), next: continuation(store, project, run, run.state) };
 }
 
 export interface Approved extends LabelWarning {
@@ -296,33 +364,73 @@ export function resumeRun(
  * comments, so an answer given here is added to the body under `## Answers` first. The body is
  * fetched from GitHub just before, so an edit the author made since the last sync is kept; one saved
  * in the seconds between that fetch and the edit is lost, as GitHub has no conditional edit. If
- * GitHub refuses the edit this throws, and the run keeps waiting. After the edit GitHub is only
- * asked to set the status labels, which never throws (see labelRun), so a failure can't leave the
- * answer added while the run still waits for it.
+ * GitHub refuses the edit this throws, and the run keeps waiting. The trusted config is read and the
+ * lease checked before the edit, so only a run moved concurrently can fail the move after it (and
+ * that run no longer waits). Should the move fail anyway, a retry finds this round's answers already
+ * in the body (`answersMarker`) and does not add them again; the answering worker retries every poll
+ * interval, so this matters. After the move GitHub is only asked to set the status labels, which
+ * never throws (see labelRun).
  */
-export function answerRun(ctx: ServiceContext, ref: string, options: { answer?: string }, deps: ServiceDeps = {}): { run: Run } & LabelWarning {
+export function answerRun(
+  ctx: ServiceContext,
+  ref: string,
+  options: {
+    answer?: string;
+    /** Where the answer came from, for the run's event; the web by default. */
+    source?: string;
+  },
+  deps: ServiceDeps = {},
+): { run: Run } & LabelWarning {
   const { store, project } = ctx;
   const target = findRun(store, project, ref);
   const waiting = (run: Run) => {
     if (run.state !== "needs_info") throw new ServiceError(`Run ${run.id} is not waiting for its author's answers (it is ${run.state}).`);
   };
   waiting(target);
+  // Everything that can fail before the move is done before the edit (see above).
+  const trusted = trustedConfig(project, ctx.config, deps.run);
+  const machine = new RunMachine(store, trusted);
+  const leased = (run: Run) => {
+    if (run.lease_owner !== null && run.lease_expires_at !== null && run.lease_expires_at > new Date().toISOString()) {
+      throw new ServiceError(`Run ${run.id} is being driven by ${run.lease_owner}; try again once it has stopped.`);
+    }
+  };
+  leased(target);
   // The operator's text, but posted on GitHub all the same: no pings, and no spec section of its own.
   const answer = options.answer && quietMentions(withoutMarkers(options.answer)).trim();
   if (answer && target.issue_number !== null) {
     fetchIssue(store, project, target.issue_number, deps.run);
     // Asking GitHub takes seconds: a `factory run` elsewhere may have moved the run on meanwhile.
-    waiting(store.getRun(target.id)!);
+    const current = store.getRun(target.id)!;
+    waiting(current);
+    leased(current);
     const issue = store.getIssue(project.id, target.issue_number)!;
-    const body = `${issue.body.trimEnd()}\n\n## Answers\n\n${answer}\n`;
-    (deps.github ?? ghPort(project, deps.run)).editIssueBody(target.issue_number, body);
-    const { number, title, state, author, labels, label_colors, url, gh_updated_at } = issue;
-    store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
+    // Marked with the round of questions and the answer itself: an earlier try may have added this
+    // very answer without moving the run, or another worker answered the same comments. Another
+    // round's answer, or a different answer to this round, has another marker and is still added.
+    const round = store.listEvents(target.id).findLast((e) => e.to_state === "needs_info")?.id;
+    const marker = round === undefined ? undefined : answersMarker(target.id, round, answer);
+    if (!marker || !issue.body.includes(marker)) {
+      const body = `${issue.body.trimEnd()}\n\n## Answers\n\n${marker ? `${marker}\n` : ""}${answer}\n`;
+      (deps.github ?? ghPort(project, deps.run)).editIssueBody(target.issue_number, body);
+      const { number, title, state, author, labels, label_colors, url, gh_updated_at } = issue;
+      store.upsertIssue(project.id, { number, title, body, state, author, labels, label_colors, url, gh_updated_at });
+    }
   }
-  const reason = answer ? "triage again: answered from the web" : "triage again from the web";
-  const trusted = trustedConfig(project, ctx.config, deps.run);
-  new RunMachine(store, trusted).transition(target.id, "triage", { reason });
+  const source = options.source ?? "from the web";
+  const reason = answer ? `triage again: answered ${source}` : `triage again ${source}`;
+  machine.transition(target.id, "triage", { reason });
   return { run: store.getRun(target.id)!, ...labelRun(ctx, trusted, target.id, deps) };
+}
+
+/**
+ * Hidden marker on the answers added for one round of a run's questions, `round` being the id of the
+ * event that moved the run into `needs_info`, and to the answer, by a short hash of its text. GitHub
+ * doesn't show it.
+ */
+export function answersMarker(runId: string, round: number, answer: string): string {
+  const hash = createHash("sha256").update(answer).digest("hex").slice(0, 12);
+  return `<!-- factory:answers:${runId}:${round}:${hash} -->`;
 }
 
 /** What happened to the screenshots release of a run that ended. */

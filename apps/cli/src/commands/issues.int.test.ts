@@ -114,6 +114,7 @@ describe("issue commands", () => {
     const github: GithubPort = {
       commentOnIssue: () => undefined,
       findComment: () => undefined,
+      issueComments: () => [],
       editComment: () => undefined,
       commentBody: () => "",
       ownIssueBody: () => undefined,

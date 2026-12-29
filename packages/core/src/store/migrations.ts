@@ -189,4 +189,9 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE issues ADD COLUMN label_colors TEXT NOT NULL DEFAULT '{}';
   `,
+  // When a human paused the run (`factory pause`): it keeps its state, and nothing drives it until
+  // the mark is cleared. A mark next to the state, not a state: the run continues where it stopped.
+  `
+  ALTER TABLE runs ADD COLUMN paused_at TEXT;
+  `,
 ];

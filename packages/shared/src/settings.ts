@@ -192,7 +192,7 @@ export const SETTINGS: readonly Setting[] = [
   { path: "github.status_labels", section: "github", label: "Status labels", help: "Mirror a run's status onto its issue as labels. Run factory init again to create them.", kind: { type: "boolean" } },
   { path: "github.label_prefix", section: "github", label: "Label prefix", help: "The prefix of the status labels.", kind: { type: "string" } },
   { path: "github.max_starts_per_day", section: "github", label: "Starts per day", help: "How many new runs the worker starts per project in a rolling 24 hours. Every started run counts, cancelled and rejected ones included.", kind: { type: "integer", min: 0 } },
-  { path: "github.poll_interval_sec", section: "github", label: "Poll interval (seconds)", help: "Accepted, but not used yet.", kind: { type: "integer", min: 30 } },
+  { path: "github.poll_interval_sec", section: "github", label: "Poll interval (seconds)", help: "How often factory work and factory serve sync each project with GitHub: new and closed issues, merged or closed PRs, and answers to triage questions from the issue's author or a trusted author.", kind: { type: "integer", min: 30 } },
 
   { path: "notify.base_url", section: "notify", label: "Web app address", help: "Where factory serve is reached from the device that gets the message; links in messages point there. Without it, messages have no link.", kind: { type: "string" } },
   {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { SchedulerEvent } from "@factory/core";
 import { plain } from "../style.js";
 import { localTime, startLimitLine } from "./start-limit.js";
 import { describeSchedulerEvent } from "./work.js";
@@ -51,6 +52,32 @@ describe("describeSchedulerEvent: audits", () => {
     );
     expect(describeSchedulerEvent({ type: "audit_finished", project: "shop", status: "skipped", findings: 0 }, plain)).toBe(
       "[shop] Audit skipped. `factory audit show` in its folder says why.",
+    );
+  });
+});
+
+describe("describeSchedulerEvent: syncing with GitHub", () => {
+  const synced: Extract<SchedulerEvent, { type: "synced" }> = { type: "synced", project: "shop", open: 4, added: 0, closed: 0, reconciled: [], retriaged: [] };
+
+  it("stays quiet when nothing changed, and says what did", () => {
+    expect(describeSchedulerEvent(synced, plain)).toBeUndefined();
+    expect(
+      describeSchedulerEvent(
+        { ...synced, added: 1, closed: 2, reconciled: ["finished run abc: its PR was merged"], retriaged: [{ issue: 12, runId: "r1", authors: ["alice"] }] },
+        plain,
+      ),
+    ).toBe(
+      [
+        "[shop] Synced with GitHub: 1 new issue, 2 closed.",
+        "[shop] finished run abc: its PR was merged",
+        "[shop] #12: @alice answered on GitHub; run r1 goes back to triage.",
+      ].join("\n"),
+    );
+  });
+
+  it("always says a failed sync", () => {
+    expect(describeSchedulerEvent({ type: "sync_failed", project: "shop", error: "HTTP 401" }, plain)).toBe(
+      "[shop] Could not sync with GitHub: HTTP 401. Trying again next interval.",
     );
   });
 });

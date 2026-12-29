@@ -12,6 +12,7 @@ import { runCommand, type CommandRunner } from "../util/exec.js";
 import { ServiceError } from "./errors.js";
 import {
   answerRun,
+  answersMarker,
   approveRun,
   cancelRun,
   continuation,
@@ -344,6 +345,46 @@ describe("answerRun", () => {
     expect(s.views).toEqual([12]);
     expect(answered.run).toMatchObject({ state: "triage" });
     expect(s.store.listEvents(s.run.id).at(-1)).toMatchObject({ from_state: "needs_info", to_state: "triage", reason: "triage again: answered from the web" });
+  });
+
+  it("says where the answer came from when told", () => {
+    const s = waiting();
+    answerRun(s.ctx, s.run.id, { answer: "Use CSV.", source: "in a GitHub comment by @alice" }, { run: s.gh, github: s.github });
+    expect(s.issueBody.text).toBe("Please add feature.txt.\n\n## Answers\n\nUse CSV.\n");
+    expect(s.store.listEvents(s.run.id).at(-1)).toMatchObject({ to_state: "triage", reason: "triage again: answered in a GitHub comment by @alice" });
+  });
+
+  it("adds each round's answers, even one like an earlier round's, but one round's only once", () => {
+    const s = waiting();
+    const ask = () => {
+      s.store.appendEvent(s.run.id, "triage", "needs_info", "questions");
+      s.store.writeState(s.run.id, "needs_info");
+      const round = s.store.listEvents(s.run.id).at(-1)!.id;
+      return (answer: string) => answersMarker(s.run.id, round, answer);
+    };
+    const first = ask();
+    answerRun(s.ctx, s.run.id, { answer: "Yes, use CSV." }, { run: s.gh, github: s.github });
+    // Later rounds answered with a prefix of the first answer, then with the same text again.
+    const second = ask();
+    answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
+    const third = ask();
+    answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
+    expect(s.issueBody.text).toBe(
+      `Please add feature.txt.\n\n## Answers\n\n${first("Yes, use CSV.")}\nYes, use CSV.\n\n## Answers\n\n${second("Yes")}\nYes\n\n## Answers\n\n${third("Yes")}\nYes\n`,
+    );
+    expect(s.issueBody.edits).toBe(3);
+
+    // The same round again, as when its move failed after the edit: not added twice.
+    s.store.writeState(s.run.id, "needs_info");
+    answerRun(s.ctx, s.run.id, { answer: "Yes" }, { run: s.gh, github: s.github });
+    expect(s.issueBody.edits).toBe(3);
+    expect(s.store.getRun(s.run.id)!.state).toBe("triage");
+
+    // A different answer to that same round is still added, not dropped.
+    s.store.writeState(s.run.id, "needs_info");
+    answerRun(s.ctx, s.run.id, { answer: "No, JSON." }, { run: s.gh, github: s.github });
+    expect(s.issueBody.edits).toBe(4);
+    expect(s.issueBody.text.endsWith(`## Answers\n\n${third("No, JSON.")}\nNo, JSON.\n`)).toBe(true);
   });
 
   it("quiets mentions and drops the factory's spec markers from the answer", () => {
