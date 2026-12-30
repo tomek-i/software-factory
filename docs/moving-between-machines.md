@@ -49,6 +49,7 @@ The commands are in [Using the factory](usage.md#move-to-another-machine).
   - an added issue the factory opened but that isn't queued stays unqueued;
   - an added issue's title, body, author, labels, label colors and link come from GitHub, never from the file, and show empty until `factory sync` fills them in;
   - `factory run <n>` and the worker fetch such an issue from GitHub before starting a run on it;
+  - a queued epic stays tracked, with the sub-issues it queued ([Epics](runs.md#epics));
   - to unqueue on both machines, unqueue on each.
   - an issue a run is still working on at export is exported as not queued, and the export says which, so the other machine doesn't start a second run of it:
     - an import never unqueues, so if the other machine already has it queued, unqueue it there;

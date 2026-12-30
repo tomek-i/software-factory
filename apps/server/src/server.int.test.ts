@@ -266,6 +266,27 @@ describe("projects and the backlog", () => {
     ]);
   });
 
+  it("queues an epic's sub-issues in its place, and unqueues them with it", async () => {
+    const ctx = memoryProject();
+    const { store, project } = ctx;
+    for (const number of [30, 31, 32]) store.upsertIssue(project.id, { number, title: `Issue ${number}`, body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
+    const json = (number: number) => ({ number, title: `Issue ${number}`, body: "", state: "OPEN", author: { login: "alice" }, labels: [], url: "u", updatedAt: "2026-01-01T00:00:00Z" });
+    const view: CommandRunner = (_cmd, args) => ({ code: 0, stdout: JSON.stringify(args[1] === "list" ? [30, 31, 32].map(json) : json(Number(args[2]))), stderr: "" });
+    const github = { hierarchy: (numbers: number[]) => new Map(numbers.map((n) => [n, n === 30 ? { subIssues: [31, 32].map((number) => ({ number, state: "open" })) } : { parent: 30, subIssues: [] }])) } as unknown as GithubPort;
+    const { app } = server([ctx], { run: view, github: () => github });
+    const base = `/api/projects/${projectKey(ctx.root)}/issues`;
+    const shown = async () => {
+      const { issues } = (await call(app, "GET", base)).json() as { issues: { number: number; queued: boolean; position: number | null; epic?: string; priority: number | null }[] };
+      return issues.filter((i) => i.number >= 30).sort((a, b) => a.number - b.number).map((i) => [i.number, i.queued, i.epic, i.priority]);
+    };
+
+    expect((await call(app, "POST", `${base}/30/queue`)).statusCode).toBe(200);
+    expect((await call(app, "POST", `${base}/30/priority`, { priority: 1 })).statusCode).toBe(200);
+    expect(await shown()).toEqual([[30, true, "tracking 2 sub-issues", 1], [31, true, undefined, 1], [32, true, undefined, 1]]);
+    expect((await call(app, "POST", `${base}/30/unqueue`)).statusCode).toBe(200);
+    expect((await shown()).map((i) => i[1])).toEqual([false, false, false]);
+  });
+
   it("queues an issue, fetching it first, and unqueues it, telling the event streams", async () => {
     const ctx = memoryProject();
     const gh: CommandRunner = (cmd, args) => {

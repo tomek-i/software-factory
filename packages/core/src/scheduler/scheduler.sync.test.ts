@@ -135,6 +135,21 @@ describe("Scheduler: syncing with GitHub", () => {
     expect(t.events).toContainEqual(expect.objectContaining({ type: "synced", reconciled: ["finished run abc: its PR was merged"] }));
   });
 
+  it("starts a tracked epic's sub-issues, and neither it nor a queued issue that got sub-issues since the last sync", () => {
+    const p = project();
+    for (const n of [1, 2, 3, 4]) p.local(n);
+    p.store.setSubIssues(p.row.id, 1, [{ number: 2, state: "open" }]);
+    p.store.setTracked(p.row.id, 1, true);
+    for (const n of [2, 3]) p.store.setQueued(p.row.id, n, true);
+    p.github.hierarchy = (numbers) => new Map(numbers.map((n) => [n, { parent: n === 2 ? 1 : n === 4 ? 3 : undefined, subIssues: n === 1 ? [{ number: 2, state: "open" as const }] : n === 3 ? [{ number: 4, state: "open" as const }] : [] }]));
+    const driven: number[] = [];
+    const t = scheduler(p, { sync: false, drive: (_ctx, issue) => (driven.push(issue), new Promise(() => {})) });
+    t.s.tick();
+    t.s.tick();
+    expect(driven).toEqual([2]);
+    expect(t.events.filter((e) => e.type === "skipped")).toEqual([{ type: "skipped", project: "shop", issue: 3, reason: "it has sub-issues now; queue it again to queue those" }]);
+  });
+
   it("says a failed sync once, keeps starting queued work, and tries again next interval", () => {
     const p = project();
     p.local(7);

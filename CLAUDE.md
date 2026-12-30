@@ -51,7 +51,7 @@ A pnpm monorepo in TypeScript (ESM). The short layout is in [CONTRIBUTING: Layou
 - `notify/`: notifications (`notify` in the config): `notify.ts` sends to ntfy, Telegram and webhooks (`notifyAll`, `NOTIFY_ENV_VARS` for the tokens, kept from agents and checks), `message.ts` writes the messages, `watch.ts` (`watchForNotifications`) sends them as a drive's runs move, from `driveIssue`; `service/notify.ts`: `sendTestNotification`, behind `factory notify test`
 - `drafts/`: issue writer drafts for `factory new`
 - `init/`: `factory init`, project detection and the config template
-- `service/`: the run actions every front end shares (`driveIssue`, `approveRun`, `rejectRun`, `cancelRun`, `runOverview`, `reconcileAndSweep`, lessons and drafts). They return data and throw `ServiceError`
+- `service/`: the run actions every front end shares (`driveIssue`, `approveRun`, `rejectRun`, `cancelRun`, `runOverview`, `reconcileAndSweep`, lessons and drafts). They return data and throw `ServiceError`. `service/epics.ts`: queueing an issue with sub-issues (`queueEpic`, from `ensureQueued` in `service/runs.ts`): it is tracked and never run, its open sub-issues are queued; `unqueueIssue`, `epicStart` for `factory run <epic>`, `epicNote`
 - `service/settings.ts`: `readSettings` and `saveSettings`, the settings as they are on the default branch, saved by a commit pushed there
 - `service/waiting.ts`: `waitingOn`, what a run waiting for a human is stuck on (a loop cap, failed checks, a failed gate, confirmed findings); `service/checks.ts`: `runChecks` and `dismissAlert`, the human-only dismissal of a code scanning alert
 - `service/project.ts`: `openProject` for the repo containing a folder, `openRegisteredProject` for an entry in the project list

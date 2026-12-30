@@ -4,13 +4,13 @@ import type { GithubPort } from "./port.js";
 /**
  * Ask GitHub for the parent and sub-issues of every open issue, and store them (`Store.subIssuesOf`,
  * `Store.parentOf`). Never throws: a sync is still good without them, and what was stored before
- * stays. Returns what could not be read, for a warning.
+ * stays. Returns what could not be read, for a warning. `numbers` asks about these issues only.
  */
-export function refreshHierarchy(store: Store, project: Project, github: () => Pick<GithubPort, "hierarchy">): string | undefined {
+export function refreshHierarchy(store: Store, project: Project, github: () => Pick<GithubPort, "hierarchy">, numbers?: number[]): string | undefined {
   try {
-    const open = store.listIssues({ project_id: project.id, state: "open" }).map((i) => i.number);
-    if (open.length === 0) return undefined;
-    const found = [...github().hierarchy(open)];
+    const asked = numbers ?? store.listIssues({ project_id: project.id, state: "open" }).map((i) => i.number);
+    if (asked.length === 0) return undefined;
+    const found = [...github().hierarchy(asked)];
     store.transaction(() => {
       for (const [number, links] of found) if (links !== "unreadable") store.setParent(project.id, number, links.parent);
       // After every parent, as these lists have the order too.

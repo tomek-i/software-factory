@@ -26,6 +26,8 @@ export interface BacklogIssue {
   priorityByHand: boolean;
   /** Why it doesn't start yet, e.g. "waiting on #246". */
   waitingOn?: string;
+  /** What a queued epic does instead of running, e.g. "tracking 4 sub-issues". */
+  epic?: string;
   trusted: boolean;
   run: { id: string; state: RunState; waitingGate: Gate | null } | null;
 }

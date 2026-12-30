@@ -296,6 +296,9 @@ describe("publishDraft", () => {
       [20, 21],
       [20, 22],
     ]);
+    // Tracked as an epic, so unqueueing the parent takes them off again.
+    expect(ctx.store.getIssue(ctx.project.id, 20)).toMatchObject({ queued_at: null, tracked_at: expect.any(String) });
+    expect(ctx.store.issuesQueuedBy(ctx.project.id, 20).map((i) => i.number)).toEqual([21, 22]);
     expect(published.subIssues).toEqual([
       { number: 21, title: "CSV" },
       { number: 22, title: "Excel" },

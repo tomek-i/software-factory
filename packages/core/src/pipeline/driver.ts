@@ -67,6 +67,8 @@ export class PipelineDriver {
         .listRuns({ project_id: project.id, states: [...ACTIVE, "needs_info", "needs_human"] })
         .find((r) => r.issue_number === issueNumber);
       if (active) return active;
+      // The last check: triage would only call it a duplicate of its own sub-issues.
+      if (store.subIssuesOf(project.id, issueNumber).length) throw new Error(`issue #${issueNumber} is an epic: its sub-issues are built, not the issue itself`);
       return store.createRun({ project_id: project.id, title: issue.title, issue_number: issueNumber, unsafe: options.unsafe });
     });
   }

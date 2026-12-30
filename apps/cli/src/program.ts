@@ -153,7 +153,7 @@ export function buildProgram(): Command {
 
   program
     .command("queue")
-    .description("queue issues for the factory to work on")
+    .description("queue issues for the factory to work on; for an epic, its open sub-issues")
     .argument("<numbers...>", "issue numbers, e.g. 12 15 18")
     .option("-p, --priority <level>", "p0 (first) to p3, over the issue's labels; `label` goes by the labels again")
     .action((numbers: string[], options: { priority?: string }) => {
@@ -162,7 +162,7 @@ export function buildProgram(): Command {
 
   program
     .command("unqueue")
-    .description("remove issues from the factory's queue")
+    .description("remove issues from the factory's queue; for an epic, the sub-issues it queued that haven't started")
     .argument("<numbers...>", "issue numbers")
     .action((numbers: string[]) => {
       console.log(runQueue(process.cwd(), numbers, false, undefined, styleFor(process.stdout)));
@@ -170,7 +170,7 @@ export function buildProgram(): Command {
 
   program
     .command("run")
-    .description("run issues through the pipeline until they need you, several at once (syncs and queues them first if needed)")
+    .description("run issues through the pipeline until they need you, several at once (syncs and queues them first if needed); for an epic, its sub-issues that can start")
     .argument("<issues...>", "issue numbers, e.g. 12 15")
     .option("--unsafe", "lift hard rules for these runs only (untrusted authors still wait for you)")
     .action(async (issues: string[], options: { unsafe?: boolean }) => {

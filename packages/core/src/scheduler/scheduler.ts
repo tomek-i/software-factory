@@ -707,6 +707,12 @@ export class Scheduler {
       (this.options.fetchIssue ?? ((ctx, n) => fetchIssue(ctx.store, ctx.project, n, this.options.run)))(candidate.project.ctx, candidate.issue);
       // Queued or edited since the last sync, or a blocker reopened. A run going on is past waiting.
       if (!candidate.runId) {
+        // Sub-issues added since the last sync make it an epic, which is never run itself.
+        refreshHierarchy(store, row, () => this.port(candidate.project), [candidate.issue]);
+        if (store.epics(row.id).has(candidate.issue)) {
+          this.emit({ type: "skipped", project: row.name, issue: candidate.issue, reason: "it has sub-issues now; queue it again to queue those" });
+          return false;
+        }
         const failed = refreshBlockers(store, row, [candidate.issue], this.port(candidate.project)).get(candidate.issue);
         if (failed) {
           this.coolDown(candidate.project, candidate.issue, now);
