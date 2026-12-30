@@ -357,8 +357,16 @@ export function publishDraft(options: PublishOptions): PublishedDraft {
   }
   const buildable = children.length ? children : [parent];
   const queued = options.queue ? buildable : [];
-  for (const number of queued) store.setQueued(project.id, number, true);
-  store.finishDraft(project.id, entry.id);
+  store.transaction(() => {
+    // Known now, so the parent counts as an epic before the next sync.
+    if (children.length) store.setSubIssues(project.id, parent, children.map((number) => ({ number, state: "open" as const })));
+    for (const number of queued) {
+      store.setQueued(project.id, number, true);
+      if (children.length) store.setQueuedBy(project.id, number, parent);
+    }
+    if (children.length && options.queue) store.setTracked(project.id, parent, true);
+    store.finishDraft(project.id, entry.id);
+  });
 
   return {
     id: entry.id,

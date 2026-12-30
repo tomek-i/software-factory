@@ -109,6 +109,7 @@ describe("issue commands", () => {
     const dir = repo();
     const epic: CommandRunner = (cmd, args, opts) => {
       const query = args.join(" ");
+      if (cmd === "gh" && args[1] === "list") return { code: 0, stdout: JSON.stringify([issue(1), issue(2, "OPEN", "mallory"), issue(5)]), stderr: "" };
       if (cmd !== "gh" || !query.includes("subIssues")) return run(cmd, args, opts);
       const repository = { nameWithOwner: "acme/shop" };
       const nodes = [5, 2].map((number) => ({ number, state: "OPEN", repository }));
@@ -123,6 +124,10 @@ describe("issue commands", () => {
     expect(runStatus(dir, {}, { run: epic })).toContain("Epics: #1 (tracking 2 sub-issues)");
     expect(runQueue(dir, ["1"], false, epic)).toBe("Unqueued #1 Issue 1, with #5");
     expect(runIssues(dir, { queued: true }, epic)).toBe("Q #2  Issue 2  @mallory (untrusted)");
+
+    // A stranger's sub-issue is queued with the epic like any other, and the text says what that means.
+    runQueue(dir, ["2"], false, epic);
+    expect(runQueue(dir, ["1"], true, epic)).toBe("Tracking epic #1 Issue 1\n  queued its sub-issues #5, #2\n  author not in trust.authors, so triage will wait for your approval: #2");
   });
 
   it("treats an issue the factory created as trusted, also after syncing it again", () => {

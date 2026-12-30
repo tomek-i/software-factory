@@ -19,7 +19,7 @@ import { watchForNotifications } from "../notify/watch.js";
 import type { Issue, Project, Run, Store } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 import { killTree } from "../util/process.js";
-import { needsFetch, queueEpic, type QueuedEpic } from "./epics.js";
+import { activeRun, needsFetch, queueEpic, type QueuedEpic } from "./epics.js";
 import { ServiceError } from "./errors.js";
 import { cleanUpNow } from "./reconcile.js";
 import { budgetOf, parkingEvent, type Waiting } from "./waiting.js";
@@ -98,39 +98,40 @@ export interface QueuedIssue {
 /**
  * Make sure the issue is synced and queued. Asking to run an issue is itself the local decision to
  * work on it, so it queues the issue the same way `factory queue <n>` would; nobody on GitHub can
- * trigger this. An epic is not queued itself: its open sub-issues are (see queueEpic).
+ * trigger this. An epic is not queued itself: its open sub-issues are (see queueEpic). With `toRun`
+ * (`factory run`) an epic that has a run going on from before it was one is queued to continue that run.
  */
-export function ensureQueued(ctx: ServiceContext, number: number, deps: ServiceDeps = {}): QueuedIssue {
+export function ensureQueued(ctx: ServiceContext, number: number, deps: ServiceDeps = {}, options: { toRun?: boolean } = {}): QueuedIssue {
   const { store, project, config } = ctx;
-  const { run } = deps;
   const known = store.getIssue(project.id, number);
-  if (known?.queued_at && !needsFetch(store, known) && !store.epics(project.id).has(number)) {
-    // Asked for by hand now, so unqueueing its epic leaves it.
-    store.setQueuedBy(project.id, number, null);
-    return { issue: known, queued: false, trusted: isTrustedIssue(config, known) };
-  }
-  // Fetch fresh before queueing: the local copy may be missing, or stale since the last sync
-  // (closed or edited on GitHub), and this is about to start agents on it.
-  try {
-    fetchIssue(store, project, number, run);
-  } catch (err) {
-    throw new ServiceError(`Could not fetch issue #${number}: ${(err as Error).message}`);
+  if (!known?.queued_at || needsFetch(store, known)) {
+    // Fetch fresh before queueing: the local copy may be missing, or stale since the last sync
+    // (closed or edited on GitHub), and this is about to start agents on it.
+    try {
+      fetchIssue(store, project, number, deps.run);
+    } catch (err) {
+      throw new ServiceError(`Could not fetch issue #${number}: ${(err as Error).message}`);
+    }
   }
   const issue = store.getIssue(project.id, number)!;
   if (issue.state !== "open") throw new ServiceError(`Issue #${number} is closed.`);
-  // It may have sub-issues since the last sync. If that can't be read, what the sync found counts.
-  refreshHierarchy(store, project, () => deps.github ?? ghPort(project, run), [number]);
-  if (store.epics(project.id).has(number)) {
-    const epic = queueEpic(ctx, number, deps);
-    return { issue: store.getIssue(project.id, number)!, queued: issue.tracked_at === null, trusted: isTrustedIssue(config, issue), epic };
+  const trusted = isTrustedIssue(config, issue);
+  const continues = options.toRun === true && activeRun(store, project.id, number) !== undefined;
+  if (!continues) {
+    // It may have sub-issues since the last sync. If that can't be read, what the sync found counts.
+    refreshHierarchy(store, project, () => deps.github ?? ghPort(project, deps.run), [number]);
+    if (store.epics(project.id).has(number)) {
+      const epic = queueEpic(ctx, number, deps);
+      return { issue: store.getIssue(project.id, number)!, queued: issue.tracked_at === null, trusted, epic };
+    }
   }
-  const queued = issue.queued_at === null;
   store.transaction(() => {
     store.setQueued(project.id, number, true);
+    // Asked for by hand now, so unqueueing its epic leaves it.
     store.setQueuedBy(project.id, number, null);
-    store.setTracked(project.id, number, false);
+    if (!continues) store.setTracked(project.id, number, false);
   });
-  return { issue: store.getIssue(project.id, number)!, queued, trusted: isTrustedIssue(config, issue) };
+  return { issue: store.getIssue(project.id, number)!, queued: issue.queued_at === null, trusted };
 }
 
 /** What driveIssue reports before the run moves, in this order. */

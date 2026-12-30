@@ -1,11 +1,11 @@
-import { isTerminal } from "@factory/shared";
+import { isTerminal, STAGES } from "@factory/shared";
 import { blockersText, openBlockers, refreshBlockers } from "../github/dependencies.js";
 import { refreshHierarchy } from "../github/hierarchy.js";
-import { fetchIssue } from "../github/issues.js";
+import { fetchIssue, syncIssues } from "../github/issues.js";
 import { ghPort } from "../github/port.js";
 import type { Priority } from "../scheduler/priority.js";
-import { queuedWithoutRun, waitingToStart } from "../scheduler/start-limit.js";
-import { fetchedFromGithub, type Issue, type Store } from "../store/store.js";
+import { waitingToStart } from "../scheduler/start-limit.js";
+import { fetchedFromGithub, type Issue, type Run, type Store } from "../store/store.js";
 import { ServiceError } from "./errors.js";
 import type { ServiceContext, ServiceDeps } from "./runs.js";
 
@@ -28,12 +28,23 @@ export function needsFetch(store: Store, issue: Issue): boolean {
   return !fetchedFromGithub(issue) || store.pendingFactoryClaims(issue.project_id, [issue.number]).length > 0;
 }
 
+/** The run going on for an issue, parked or paused ones included. */
+export function activeRun(store: Store, projectId: string, number: number): Run | undefined {
+  return store.listRuns({ project_id: projectId }).find((r) => r.issue_number === number && !isTerminal(r.state));
+}
+
 /**
  * Track an epic and queue its open sub-issues. Everything is read from GitHub first, so one that
  * can't be read queues nothing. Sub-issues added later aren't queued until it is queued again.
  */
 export function queueEpic(ctx: ServiceContext, epic: number, deps: ServiceDeps): QueuedEpic {
   const { store, project } = ctx;
+  // Their text and state as they are now: agents start on them without another look at GitHub.
+  try {
+    syncIssues(store, project, deps.run);
+  } catch (err) {
+    throw new ServiceError(`Could not read the sub-issues of #${epic}: ${(err as Error).message}`);
+  }
   const github = () => deps.github ?? ghPort(project, deps.run);
   const epics: { number: number; by: number | null }[] = [{ number: epic, by: null }];
   const leaves: { number: number; by: number }[] = [];
@@ -68,7 +79,8 @@ export function queueEpic(ctx: ServiceContext, epic: number, deps: ServiceDeps):
     for (const { number, by } of epics) {
       const issue = store.getIssue(project.id, number)!;
       // A run from before it was an epic goes on, which needs its issue queued.
-      if (issue.queued_at && !running.has(number)) store.setQueued(project.id, number, false);
+      if (!running.has(number)) store.setQueued(project.id, number, false);
+      else if (by === null) store.setQueued(project.id, number, true);
       // Tracked by hand before: unqueueing the outer epic leaves it.
       if (!issue.tracked_at || by === null) store.setQueuedBy(project.id, number, by);
       store.setTracked(project.id, number, true);
@@ -86,20 +98,21 @@ export function queueEpic(ctx: ServiceContext, epic: number, deps: ServiceDeps):
 }
 
 /**
- * Take an issue off the queue. For an epic: the sub-issues it queued that haven't started, down
- * through epics inside it; one a human queued stays. Returns those sub-issues.
+ * Take an issue off the queue. For an epic: also the sub-issues it queued, down through epics inside
+ * it, except those with a run going on. One a human queued stays. Returns those sub-issues.
  */
 export function unqueueIssue(ctx: ServiceContext, number: number): { issue: Issue; subIssues: number[] } {
   const { store, project } = ctx;
   return store.transaction(() => {
-    const waiting = new Set(queuedWithoutRun(store, project.id).map((i) => i.number));
     const subIssues: number[] = [];
     const untrack = (epic: number) => {
       store.setTracked(project.id, epic, false);
       for (const sub of store.issuesQueuedBy(project.id, epic)) {
-        store.setQueuedBy(project.id, sub.number, null);
         if (sub.tracked_at) untrack(sub.number);
-        if (!waiting.has(sub.number)) continue;
+        // Still the epic's, so unqueueing it again after the run ended takes this off too.
+        if (activeRun(store, project.id, sub.number)) continue;
+        store.setQueuedBy(project.id, sub.number, null);
+        if (!sub.queued_at) continue;
         store.setQueued(project.id, sub.number, false);
         subIssues.push(sub.number);
       }
@@ -126,7 +139,7 @@ export function setIssuePriority(ctx: ServiceContext, number: number, priority: 
 }
 
 export interface EpicStart {
-  /** Can start now, in start order. */
+  /** Can start now, in start order, after those whose run stopped and can continue. */
   ready: Issue[];
   /** Can't, and why. */
   waiting: { issue: Issue; reason: string }[];
@@ -153,11 +166,25 @@ export function epicStart(ctx: ServiceContext, issues: Issue[], deps: ServiceDep
   }
   const listed = new Set(unstarted.map((i) => i.number));
   const runs = store.listRuns({ project_id: project.id });
+  const stopped: Issue[] = [];
   for (const issue of issues) {
     if (listed.has(issue.number)) continue;
-    waiting.push({ issue, reason: `its run is ${runs.find((r) => r.issue_number === issue.number)?.state ?? "not known"} already` });
+    const reason = whyNotContinued(issue, runs.find((r) => r.issue_number === issue.number));
+    if (reason) waiting.push({ issue, reason });
+    else stopped.push(issue);
   }
-  return { ready, waiting };
+  return { ready: [...stopped, ...ready], waiting };
+}
+
+/** Why `factory run <epic>` leaves a sub-issue that has a run; undefined when its run just stopped and can continue. */
+function whyNotContinued(issue: Issue, run: Run | undefined): string | undefined {
+  const byHand = `\`factory run ${issue.number}\``;
+  if (!run) return `it is not queued any more; start it with ${byHand}`;
+  if (isTerminal(run.state)) return `its last run is ${run.state}; try again with ${byHand}`;
+  if (run.lease_owner !== null && run.lease_expires_at !== null && run.lease_expires_at > new Date().toISOString()) return "its run is going on already";
+  if (!(STAGES as readonly string[]).includes(run.state)) return `its run is ${run.state}; see \`factory show ${run.id}\``;
+  if (run.paused_at !== null) return `its run is paused; continue it with ${byHand}`;
+  return issue.queued_at === null ? `its run stopped and it is not queued; continue it with ${byHand}` : undefined;
 }
 
 /** What to say about an epic in place of its run: "tracking 4 sub-issues". Undefined for any other issue. */

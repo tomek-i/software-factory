@@ -270,7 +270,8 @@ describe("projects and the backlog", () => {
     const ctx = memoryProject();
     const { store, project } = ctx;
     for (const number of [30, 31, 32]) store.upsertIssue(project.id, { number, title: `Issue ${number}`, body: "", state: "open", author: "alice", labels: [], label_colors: {}, url: "u", gh_updated_at: "2026-01-01T00:00:00Z" });
-    const view: CommandRunner = (_cmd, args) => ({ code: 0, stdout: JSON.stringify({ number: Number(args[2]), title: "Epic", body: "", state: "OPEN", author: { login: "alice" }, labels: [], url: "u", updatedAt: "2026-01-01T00:00:00Z" }), stderr: "" });
+    const json = (number: number) => ({ number, title: `Issue ${number}`, body: "", state: "OPEN", author: { login: "alice" }, labels: [], url: "u", updatedAt: "2026-01-01T00:00:00Z" });
+    const view: CommandRunner = (_cmd, args) => ({ code: 0, stdout: JSON.stringify(args[1] === "list" ? [30, 31, 32].map(json) : json(Number(args[2]))), stderr: "" });
     const github = { hierarchy: (numbers: number[]) => new Map(numbers.map((n) => [n, n === 30 ? { subIssues: [31, 32].map((number) => ({ number, state: "open" })) } : { parent: 30, subIssues: [] }])) } as unknown as GithubPort;
     const { app } = server([ctx], { run: view, github: () => github });
     const base = `/api/projects/${projectKey(ctx.root)}/issues`;

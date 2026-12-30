@@ -379,9 +379,12 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
       report.issues.prioritised.push(issue.number);
     }
     if (queuedThere && local.state === "open" && (local.queued_at === null || time(issue.queued_at) > time(local.queued_at))) {
-      // Queued by hand here stays so, whatever queued it there.
-      queue.run(issue.queued_at, nextSeq(), local.queued_at === null ? issue.queued_by : local.queued_by, project.id, issue.number);
+      // Queued by hand on either machine, unqueueing its epic leaves it.
+      const by = local.queued_at !== null && local.queued_by === null ? null : issue.queued_by;
+      queue.run(issue.queued_at, nextSeq(), by, project.id, issue.number);
       report.issues.queued.push(issue.number);
+    } else if (queuedThere && local.queued_at !== null && issue.queued_by === null) {
+      store.setQueuedBy(project.id, issue.number, null);
     } else if (trackedThere && local.state === "open" && local.tracked_at === null && local.queued_at === null) {
       store.setTracked(project.id, issue.number, true);
       store.setQueuedBy(project.id, issue.number, issue.queued_by);

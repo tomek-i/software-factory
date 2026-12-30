@@ -128,7 +128,7 @@ export function describeOutcome(outcome: DriveOutcome, run: Run, issue: number, 
  * itself the local decision to work on it. Says so when it queued something just now.
  */
 function queueForRun(ctx: ServiceContext, number: number, deps: RunDeps): QueuedIssue {
-  const result = ensureQueued(ctx, number, deps);
+  const result = ensureQueued(ctx, number, deps, { toRun: true });
   if (result.queued || result.epic?.queued.length) for (const line of queuedLines(result, ctx.config, plain).split("\n")) (deps.print ?? console.log)(line);
   return result;
 }
@@ -136,7 +136,7 @@ function queueForRun(ctx: ServiceContext, number: number, deps: RunDeps): Queued
 /**
  * `factory run <issue...>`: sync and queue each issue if needed, then start (or continue) its run
  * and drive it until it needs someone. Several issues run at once, up to `concurrency.max_runs`; an
- * epic stands for its sub-issues that nothing holds back.
+ * epic stands for its sub-issues that nothing holds back, unless it has a run from before it was one.
  */
 export async function runRun(cwd: string, values: string[], options: { unsafe?: boolean }, deps: RunDeps = {}): Promise<string> {
   // Validate every argument before anything is queued or started.

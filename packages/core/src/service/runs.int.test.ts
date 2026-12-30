@@ -88,7 +88,7 @@ describe("findRun", () => {
 describe("ensureQueued", () => {
   it("leaves a queued issue alone, and fetches and queues one that is not", () => {
     const { ctx } = context();
-    expect(ensureQueued(ctx, 12)).toMatchObject({ issue: { number: 12 }, queued: false, trusted: true });
+    expect(ensureQueued(ctx, 12, { run: fakeGh() })).toMatchObject({ issue: { number: 12 }, queued: false, trusted: true });
 
     const fetched = ensureQueued(ctx, 13, { run: fakeGh({ number: 13, state: "OPEN", author: "bob" }) });
 

@@ -47,15 +47,10 @@ export function atStartLimit(limit: StartLimit): boolean {
  */
 export function waitingToStart(store: Store, projectId: string): Issue[] {
   const epics = store.epics(projectId);
-  return queuedWithoutRun(store, projectId).filter((i) => !epics.has(i.number));
-}
-
-/** As waitingToStart, with those that turned out to be epics after they were queued. */
-export function queuedWithoutRun(store: Store, projectId: string): Issue[] {
   const runs = store.listRuns({ project_id: projectId });
   return store
     .listIssues({ project_id: projectId, state: "open", queued: true })
-    .filter((i) => !runs.some((r) => r.issue_number === i.number && (r.created_at >= i.queued_at! || !isTerminal(r.state))))
+    .filter((i) => !epics.has(i.number) && !runs.some((r) => r.issue_number === i.number && (r.created_at >= i.queued_at! || !isTerminal(r.state))))
     .sort(byStartOrder);
 }
 

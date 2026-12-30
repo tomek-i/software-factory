@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GithubPort, LinkedIssue } from "@factory/core";
+import type { CommandRunner, GithubPort, LinkedIssue } from "@factory/core";
 import { BUILD, fakeGh, github, setup, TRIAGE } from "../../test/runs-setup.js";
 import { runRun, runStatus } from "./runs.js";
 
@@ -10,7 +10,12 @@ describe("factory run with an epic", () => {
     hierarchy: (numbers) => new Map(numbers.map((n) => [n, n === 20 ? { subIssues: [12, 13].map((number) => ({ number, state: "open" as const })) } : { parent: 20, subIssues: [] }])),
     blockedBy: (numbers) => new Map(numbers.map((n): [number, LinkedIssue[]] => [n, n === 13 ? [{ number: 12, state: "open" }] : []])),
   };
-  const run = fakeGh({ number: 20, title: "The epic", state: "OPEN", author: "alice" });
+  const view = fakeGh({ number: 20, title: "The epic", state: "OPEN", author: "alice" });
+  const run: CommandRunner = (cmd, args, options) => {
+    if (cmd !== "gh" || args[1] !== "list") return view(cmd, args, options);
+    const listed = [12, 13, 20].map((number) => ({ number, title: number === 20 ? "The epic" : `Part ${number}`, body: "Add feature.txt", state: "OPEN", author: { login: "alice" }, labels: [], url: `https://github.com/o/r/issues/${number}`, updatedAt: "2026-01-01T00:00:00Z" }));
+    return { code: 0, stdout: JSON.stringify(listed), stderr: "" };
+  };
 
   it("runs the sub-issues nothing holds back, says why the others wait, and never runs the epic", async () => {
     const s = setup([{ output: TRIAGE }, BUILD], "triage: human");
@@ -28,7 +33,22 @@ describe("factory run with an epic", () => {
     // Again: #12 has its run now, so nothing is left to start.
     const again = await runRun(s.dir, ["20"], {}, { ...s.deps, github: epic, run });
     expect(again).toContain("[#20] None of its sub-issues can start now.");
-    expect(again).toContain("[#12] Not started: its run is needs_human already");
+    expect(again).toContain("[#12] Not started: its run is needs_human; see");
+  });
+
+  it("continues the run an issue had before it got sub-issues", async () => {
+    const s = setup([{ output: TRIAGE }, BUILD], "triage: human");
+    s.queue();
+    const db = s.db();
+    const before = db.createRun({ project_id: s.projectId, title: "Add the feature", issue_number: 12 });
+    db.setPaused(before.id, true);
+    db.close();
+    const grown: GithubPort = { ...github, hierarchy: (numbers) => new Map(numbers.map((n) => [n, { subIssues: n === 12 ? [{ number: 13, state: "open" as const }] : [] }])) };
+    const message = await runRun(s.dir, ["12"], {}, { ...s.deps, github: grown, run });
+    expect(message).toContain(`Run ${before.id} is waiting at the triage gate`);
+    const after = s.db();
+    expect(after.listRuns({ project_id: s.projectId }).map((r) => r.id)).toEqual([before.id]);
+    after.close();
   });
 
   it("runs a sub-issue asked for by number too, whatever it waits on", async () => {
