@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import type { Gate, GateMode, RunState } from "@factory/shared";
 import { slugify } from "../git/worktrees.js";
 import type { Blocker } from "../github/dependencies.js";
+import type { SubIssue } from "../github/port.js";
 import type { Priority } from "../scheduler/priority.js";
 import { MIGRATIONS } from "./migrations.js";
 

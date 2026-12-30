@@ -62,6 +62,24 @@ describe("ghPort", () => {
     expect(() => ghPort(project, fakeGh("{}").run).blockedBy([1])).toThrow(GithubError);
   });
 
+  it("reads sub-issues in GitHub's order, without other repositories' ones", () => {
+    const node = (number: number, state: string, nameWithOwner = "O/R") => ({ number, state, repository: { nameWithOwner } });
+    const { calls, run } = fakeGh(JSON.stringify({ data: { repository: { n1: { subIssues: { totalCount: 3, nodes: [node(5, "OPEN"), node(6, "OPEN", "o/api"), node(2, "CLOSED")] } }, n7: { subIssues: { totalCount: 0, nodes: [] } } } } }));
+    expect(ghPort(project, run).subIssues([1, 7])).toEqual(new Map([[1, [{ number: 5, state: "open" }, { number: 2, state: "closed" }]], [7, []]]));
+    expect(calls).toHaveLength(1);
+  });
+
+  it("finds no sub-issues on a GitHub without them, says when some are hidden, and throws on any other failure", () => {
+    const failed = (message: string): CommandRunner => () => ({ code: 1, stdout: JSON.stringify({ data: null, errors: [{ message }] }), stderr: message });
+    expect(ghPort(project, failed("Field 'subIssues' doesn't exist on type 'Issue'")).subIssues([1])).toEqual(new Map());
+    expect(() => ghPort(project, failed("API rate limit exceeded")).subIssues([1])).toThrow(/rate limit/);
+    const answer = (subIssues?: object) => ghPort(project, fakeGh(JSON.stringify({ data: { repository: { n1: { subIssues } } } })).run).subIssues([1]).get(1);
+    expect(answer({ totalCount: 2, nodes: [{ number: 5, state: "OPEN" }] })).toBe("unreadable");
+    expect(answer({ totalCount: 1, nodes: [null] })).toBe("unreadable");
+    expect(() => answer()).toThrow(GithubError);
+    expect(() => answer({ totalCount: 1, nodes: [{ number: 5, state: "ODD" }] })).toThrow(GithubError);
+  });
+
   it("tells whether issues and PRs are open, done or dropped, leaving out a number that doesn't exist", () => {
     const repository = { n1: { state: "OPEN", stateReason: null }, n2: { pr: "MERGED" }, n3: { pr: "CLOSED" }, n4: { pr: "OPEN" }, n9: null };
     // As gh answers: exit 1 for the missing number, with the rest of the answer there.

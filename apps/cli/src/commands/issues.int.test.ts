@@ -28,6 +28,8 @@ const issue = (number: number, state = "OPEN", author = "alice") => ({
  */
 const run: CommandRunner = (cmd, args, opts) => {
   if (cmd !== "gh") return runCommand(cmd, args, opts);
+  // Issues without links to others.
+  if (args[1] === "graphql") return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries([...args.join(" ").matchAll(/n\d+(?=:issue)/g)].map(([n]) => [n, { blockedBy: { totalCount: 0, nodes: [] }, subIssues: { totalCount: 0, nodes: [] } }])) } }), stderr: "" };
   if (args[0] === "api") return { code: 0, stdout: "alice", stderr: "" };
   if (args[1] === "list") return { code: 0, stdout: JSON.stringify([issue(1), issue(2, "OPEN", "mallory")]), stderr: "" };
   if (args[1] === "view") {
@@ -65,7 +67,7 @@ describe("issue commands", () => {
   it("shows priorities and blockers beside issues, and the queue in the order it starts", () => {
     const dir = repo();
     const linked: CommandRunner = (cmd, args, opts) => {
-      if (cmd !== "gh" || args[1] !== "graphql") return run(cmd, args, opts);
+      if (cmd !== "gh" || args[1] !== "graphql" || !args.join(" ").includes("blockedBy")) return run(cmd, args, opts);
       return { code: 0, stdout: JSON.stringify({ data: { repository: { n1: { blockedBy: { totalCount: 1, nodes: [{ number: 246, state: "OPEN", repository: { nameWithOwner: "acme/shop" } }] } }, n2: { blockedBy: { totalCount: 0, nodes: [] } } } } }), stderr: "" };
     };
     runSync(dir, linked);
@@ -84,7 +86,22 @@ describe("issue commands", () => {
     const dir = repo();
     runQueue(dir, ["1"], true, run);
     const offline: CommandRunner = (cmd, args, opts) => (args[1] === "graphql" ? { code: 1, stdout: "", stderr: "no network" } : run(cmd, args, opts));
-    expect(runSync(dir, offline)).toMatch(/^warning: could not read what the queued issues depend on: .*no network\nSynced acme\/shop: 2 open/);
+    expect(runSync(dir, offline)).toMatch(/^warning: could not read the sub-issues: .*no network; could not read what the queued issues depend on: .*no network\nSynced acme\/shop: 2 open/);
+  });
+
+  it("reads the issues' sub-issues with the sync", () => {
+    const dir = repo();
+    const epic: CommandRunner = (cmd, args, opts) => {
+      if (cmd !== "gh" || !args.join(" ").includes("subIssues")) return run(cmd, args, opts);
+      const nodes = [{ number: 2, state: "OPEN", repository: { nameWithOwner: "acme/shop" } }];
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { n1: { subIssues: { totalCount: 1, nodes } }, n2: { subIssues: { totalCount: 0, nodes: [] } } } } }), stderr: "" };
+    };
+    expect(runSync(dir, epic)).toMatch(/^Synced/);
+    const store = new Store(join(dir, ".factory", "factory.db"));
+    const { id } = store.listProjects()[0]!;
+    expect(store.subIssuesOf(id, 1)).toEqual([{ number: 2, state: "open" }]);
+    expect(store.parentOf(id, 2)).toBe(1);
+    store.close();
   });
 
   it("treats an issue the factory created as trusted, also after syncing it again", () => {
