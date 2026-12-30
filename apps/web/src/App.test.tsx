@@ -1729,6 +1729,24 @@ describe("settings", () => {
     expect((await screen.findByRole("status")).textContent).toMatch(/^Saved as commit ccccccc on main\. Runs use it from now on/);
   });
 
+  it("edits notes over several lines", async () => {
+    server.settings = settingsPage({
+      sections: [{ key: "app", title: "App", about: "How to start your app." }],
+      settings: [{ path: "app.notes", section: "app", label: "Notes on reaching pages", help: "Stable paths.", kind: { type: "string", multiline: true }, value: "one\ntwo", effective: "one\ntwo", default: undefined }],
+    });
+    server.answers.set("/settings", { commit: "c".repeat(40), branch: "main", changed: ["app.notes"] });
+    renderAt("/settings");
+    const user = userEvent.setup();
+
+    const notes = (await screen.findByLabelText("Notes on reaching pages")) as HTMLTextAreaElement;
+    expect(notes.value).toBe("one\ntwo");
+    await user.type(notes, "{Enter}three");
+    await user.click(screen.getByRole("button", { name: /Review and save/ }));
+    await user.click(screen.getByRole("button", { name: "Save to main" }));
+    await waitFor(() => expect(server.posts.at(-1)).toMatchObject({ body: { changes: [{ path: "app.notes", value: "one\ntwo\nthree" }] } }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/^Saved as commit/);
+  });
+
   it("shows notification targets by kind only, never their URLs", async () => {
     const targets = [
       { type: "ntfy", url: "https://ntfy.sh/secret-topic", events: ["waiting", "failed"] },

@@ -57,6 +57,23 @@ Leave `start` unset and nothing is captured.
 - `narrate` (default `auto`): `auto`, `off` or a path to `narrate.mjs` (see [Narrated walkthrough](capture.md#narrated-walkthrough)).
 - `env`: names of variables to pass from your environment to the app.
   The app otherwise gets only a minimal environment, and tokens are never passed.
+- `sign_in`: a shell command that signs a test user in, for pages behind a login.
+  It writes a Playwright session to `$FACTORY_SESSION_FILE`; the app's address is in `$FACTORY_APP_URL` (see [Pages behind a login](capture.md#pages-behind-a-login)).
+- `allow_origins` (default none): sites a page may be redirected through on its way back to the app, such as a login service.
+  Each is `https://` and a host, or `https://*.<domain>` for a domain's subdomains.
+- `notes`: how to reach your pages (test data, stable paths), for the agent that plans the screenshots.
+  At most 2,000 characters.
+
+For example:
+
+```yaml
+app:
+  start: "pnpm install && pnpm dev"
+  sign_in: "node scripts/demo-sign-in.mjs"
+  allow_origins: ["https://*.clerk.accounts.dev"]
+  notes: |
+    The demo project is at /demo/project; its settings are at /demo/project/settings.
+```
 
 ## gates
 

@@ -379,6 +379,7 @@ function SettingInput({ id, labelId, setting, value, builtinPaths, set }: { id: 
         />
       );
     case "string":
+      if (kind.multiline) return <Textarea id={id} rows={5} value={value === undefined ? "" : String(value)} onChange={(e) => set(e.target.value === "" ? undefined : e.target.value)} />;
       return <Input id={id} placeholder={setting.default === undefined ? "" : show(setting.default)} value={value === undefined ? "" : String(value)} onChange={(e) => set(e.target.value === "" ? undefined : e.target.value)} />;
     case "list":
       if (kind.options) {

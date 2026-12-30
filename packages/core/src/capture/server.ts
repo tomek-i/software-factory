@@ -149,8 +149,8 @@ function killServer(pid: number): void {
 
 export class AppStartError extends Error {}
 
-/** The last lines of the server's log, to say why it did not come up. */
-function logTail(logFile: string): string {
+/** The last lines of a log, to say why the app did not come up or the sign-in failed. */
+export function logTail(logFile: string): string {
   try {
     return readFileSync(logFile, "utf8").trimEnd().split(/\r?\n/).slice(-20).join("\n");
   } catch {

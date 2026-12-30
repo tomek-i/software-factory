@@ -178,6 +178,44 @@ describe.skipIf(!available)("playwrightCapture (real browser)", () => {
     for (const pid of readFileSync(pids, "utf8").split("\n").filter(Boolean).map(Number)) expect(await serverRunning(pid), `server ${pid} still running`).toBe(false);
   });
 
+  it("keeps a popup off other sites too, and removes the before worktree when git can't", async () => {
+    const hits: string[] = [];
+    const outside = createServer((req, res) => {
+      hits.push(req.url ?? "");
+      res.end("outside");
+    });
+    await new Promise<void>((r) => outside.listen(0, "127.0.0.1", () => r()));
+    const home = `<html><body><a id="pop" target="_blank" href="http://127.0.0.1:${(outside.address() as { port: number }).port}/pop">Open</a></body></html>`;
+    const { root } = repoWithRemote({ "README.md": "# app\n", "app.js": appJs(home, null), ".gitignore": ".worktrees/\n" });
+    const pids = join(tempDir(), "pids.txt");
+    writeFileSync(pids, "");
+    process.env.CAPTURE_TEST_PIDS = pids;
+    // As git answers on Windows for a node_modules with paths over its limit.
+    const run: CommandRunner = (cmd, args, options) => (args[1] === "remove" ? { code: 255, stdout: "", stderr: "Invalid argument" } : runCommand(cmd, args, options));
+    try {
+      const result = await playwrightCapture({ id: "p", name: "demo", repo_path: root, github_repo: "o/r", created_at: "" }, run).capture({
+        runId: "r5",
+        root,
+        worktreePath: root,
+        defaultBranch: "main",
+        app: testApp,
+        plan: capturePlanSchema.parse({ pages: [{ name: "home", path: "/", screen: "existing" }], walkthrough: [{ action: "goto", path: "/" }, { action: "click", selector: "#pop" }, { action: "wait", ms: 500 }] }),
+        outDir: join(tempDir(), "capture"),
+        ports: [],
+      });
+      // The app's own page stayed where it was; an error nobody handles would fail this test file.
+      expect(result.walkthrough).toMatchObject({ ran: 3, video: expect.any(String) as string });
+      expect(result.walkthrough!.problem).toBeUndefined();
+      expect(hits).toEqual([]);
+      expect(result.pages[0]!.before).toHaveLength(2);
+      expect(result.warnings).toBeUndefined();
+      expect(existsSync(join(root, ".worktrees", "r5-before"))).toBe(false);
+      expect(git(root, "worktree", "list")).not.toContain("r5-before");
+    } finally {
+      outside.close();
+    }
+  });
+
   it("narrates a walkthrough that went through, while the app still runs, and only then", async () => {
     const home = `<html><body><h1>Home</h1><button id="go">Go</button></body></html>`;
     const { root } = repoWithRemote({ "README.md": "# app\n", "app.js": appJs(home, null) });

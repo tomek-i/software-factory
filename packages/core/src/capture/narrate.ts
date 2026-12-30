@@ -90,6 +90,8 @@ export interface NarrateRequest {
   scene: NarrationScene;
   /** `round-N/capture/`: the narrated video lands here, the scene and the log in `narrate/`. */
   outDir: string;
+  /** The signed-in session the silent run used (a Playwright storage state file). */
+  session?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** For the ffmpeg check. */
@@ -128,6 +130,7 @@ export async function renderNarrated(request: NarrateRequest): Promise<{ video: 
         "--untrusted",
         "--site",
         request.scene.site,
+        ...(request.session ? ["--storage-state", request.session] : []),
         // One JSON result on stdout; it also refuses to hand back a video without a voice.
         "--json",
         "--log",

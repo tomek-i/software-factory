@@ -54,6 +54,13 @@ ${detection.appStart ? `  start: ${q(detection.appStart)}` : '  # start: "npm ru
   # The app only gets PATH, temp and home folders and the like from your environment (its pages are
   # published). List further variable names it needs here; tokens are never passed.
   env: []
+  # For pages behind a login: a command that signs a test user in and writes a Playwright session to
+  # $FACTORY_SESSION_FILE (the app's address is in $FACTORY_APP_URL), and the login sites a page may
+  # be redirected through on its way back, e.g. "https://*.clerk.accounts.dev".
+  # sign_in: "node scripts/sign-in.mjs"
+  # allow_origins: []
+  # How to reach your pages, for the agent that plans the screenshots.
+  # notes: "The test project is at /projects/demo."
 
 # Gate modes: always (pass through) | auto (agent decides or escalates) | human (always stop for you)
 gates:
