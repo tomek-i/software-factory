@@ -112,7 +112,7 @@ describe("issue commands", () => {
       if (cmd !== "gh" || !query.includes("subIssues")) return run(cmd, args, opts);
       const repository = { nameWithOwner: "acme/shop" };
       const nodes = [5, 2].map((number) => ({ number, state: "OPEN", repository }));
-      const answer = (n: string) => ({ repository, subIssues: n === "n1" ? { totalCount: 2, nodes } : { totalCount: 0, nodes: [] } });
+      const answer = (n: string) => ({ repository, parent: n === "n1" ? null : { number: 1, repository }, subIssues: n === "n1" ? { totalCount: 2, nodes } : { totalCount: 0, nodes: [] } });
       return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries([...query.matchAll(/n\d+(?=:issue)/g)].map(([n]) => [n, answer(n)])) } }), stderr: "" };
     };
     runSync(dir, epic);

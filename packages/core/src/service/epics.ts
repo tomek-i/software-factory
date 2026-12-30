@@ -163,7 +163,9 @@ export function epicStart(ctx: ServiceContext, issues: Issue[], deps: ServiceDep
 /** What to say about an epic in place of its run: "tracking 4 sub-issues". Undefined for any other issue. */
 export function epicNote(store: Store, issue: Issue): string | undefined {
   if (issue.tracked_at) {
-    const open = store.subIssuesOf(issue.project_id, issue.number).filter((s) => s.state === "open").length;
+    const all = store.subIssuesOf(issue.project_id, issue.number);
+    if (all.length === 0) return "has no sub-issues any more: queue it again to run it";
+    const open = all.filter((s) => s.state === "open").length;
     return open ? `tracking ${open} sub-issue${open === 1 ? "" : "s"}` : "all its sub-issues are closed";
   }
   if (issue.queued_at && store.epics(issue.project_id).has(issue.number)) return "has sub-issues now: queue it again to queue them";

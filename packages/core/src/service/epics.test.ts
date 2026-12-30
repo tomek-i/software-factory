@@ -120,6 +120,8 @@ describe("queueing an epic", () => {
     const s = setup({ 1: [2] });
     s.queue(1);
     delete s.tree[1];
+    s.store.setSubIssues(s.project.id, 1, []);
+    expect(epicNote(s.store, s.store.getIssue(s.project.id, 1)!)).toMatch(/no sub-issues any more/);
     expect(s.queue(1).epic).toBeUndefined();
     expect([s.queued(), s.tracked()]).toEqual([[2, 1], []]);
   });
