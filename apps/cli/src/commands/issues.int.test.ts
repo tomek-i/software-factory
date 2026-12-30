@@ -167,6 +167,7 @@ describe("issue commands", () => {
       createReview: () => undefined,
       pullRequestState: (number) => ({ number, state: "merged", draft: false, head: "h", mergeCommit: "c".repeat(40) }),
       blockedBy: () => new Map(),
+      subIssues: () => new Map(),
       completion: () => new Map(),
       issueState: (number) => ({ number, state: "open", closedBy: [] }),
       closePullRequest: () => undefined,

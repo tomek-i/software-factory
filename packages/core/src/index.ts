@@ -13,6 +13,7 @@ export * from "./init/init.js";
 export * from "./github/labels.js";
 export * from "./github/issues.js";
 export * from "./github/dependencies.js";
+export * from "./github/hierarchy.js";
 export * from "./util/exec.js";
 export * from "./util/git.js";
 export * from "./util/redact.js";

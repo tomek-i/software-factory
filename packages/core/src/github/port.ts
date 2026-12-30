@@ -29,6 +29,12 @@ export interface IssueState {
 /** What GitHub said about one number, or that it would not say everything (no access, a cut-off list). */
 export type Readable<T> = T | "unreadable";
 
+/** A sub-issue of an issue, by GitHub's parent links. */
+export interface SubIssue {
+  number: number;
+  state: "open" | "closed";
+}
+
 /** An issue or PR another issue depends on. */
 export interface LinkedIssue {
   number: number;
@@ -98,6 +104,8 @@ export interface GithubPort {
   blockedBy(numbers: number[]): Map<number, Readable<LinkedIssue[]>>;
   /** Whether each issue or PR is open, done or dropped; one that doesn't exist is left out. */
   completion(numbers: number[]): Map<number, Readable<LinkedIssue["state"]>>;
+  /** Each issue's sub-issues in this repository, in GitHub's order, closed ones too. Empty on a GitHub without sub-issues. */
+  subIssues(numbers: number[]): Map<number, Readable<SubIssue[]>>;
   /**
    * Close a PR without merging, with a comment saying why, and delete its branch. A human decision
    * only (`cancelRun` of a run whose issue was closed on GitHub).
@@ -596,6 +604,34 @@ export function ghPort(project: Project, run: CommandRunner = runCommand): Githu
     completion(numbers) {
       const answers = readNumbers(numbers, (n) => `issueOrPullRequest(number:${n}){... on Issue{state stateReason} ... on PullRequest{pr:state}}`);
       return new Map([...answers].map(([n, item]) => [n, item === "unreadable" ? item : completionOf(item)]));
+    },
+    subIssues(numbers) {
+      let answers: Map<number, Readable<Record<string, unknown>>>;
+      try {
+        // 100 is the most sub-issues GitHub lets an issue have, so there is no second page.
+        answers = readNumbers(numbers, (n) => `issue(number:${n}){subIssues(first:100){totalCount nodes{number state repository{nameWithOwner}}}}`);
+      } catch (err) {
+        if (/Field 'subIssues' doesn't exist/i.test((err as Error).message)) return new Map();
+        throw err;
+      }
+      return new Map(
+        [...answers].map(([n, issue]): [number, Readable<SubIssue[]>] => {
+          if (issue === "unreadable") return [n, issue];
+          const { nodes, totalCount } = (issue.subIssues ?? {}) as { nodes?: unknown; totalCount?: unknown };
+          if (!Array.isArray(nodes)) throw new GithubError(`gh api graphql returned no sub-issues for issue #${n}`);
+          if (nodes.includes(null) || totalCount !== nodes.length) return [n, "unreadable"];
+          return [
+            n,
+            (nodes as { number?: unknown; state?: unknown; repository?: { nameWithOwner?: unknown } }[]).flatMap((node): SubIssue[] => {
+              const state = typeof node.state === "string" ? node.state.toLowerCase() : "";
+              if (typeof node.number !== "number" || (state !== "open" && state !== "closed")) throw new GithubError(`gh api graphql returned an unexpected sub-issue of issue #${n}`);
+              const from = node.repository?.nameWithOwner;
+              // The factory works on one repository: a sub-issue elsewhere is not its to run.
+              return typeof from === "string" && from.toLowerCase() !== repo.toLowerCase() ? [] : [{ number: node.number, state }];
+            }),
+          ];
+        }),
+      );
     },
     closePullRequest(number, comment) {
       gh(["pr", "close", String(number), "-R", repo, "--comment", comment, "--delete-branch"]);

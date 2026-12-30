@@ -16,7 +16,7 @@ import { answerRun, driveIssue, trustedConfig, type DriveDeps, type Driven, type
 import type { Issue, Project, Run } from "../store/store.js";
 import type { CommandRunner } from "../util/exec.js";
 import { byStartOrder } from "./priority.js";
-import { atStartLimit, readyToStart, refreshQueueBlockers, startLimit, waitingToStart, type StartLimit } from "./start-limit.js";
+import { atStartLimit, readyToStart, refreshIssueLinks, startLimit, waitingToStart, type StartLimit } from "./start-limit.js";
 import { readStopRequest, type StopRequest } from "./stop.js";
 
 /**
@@ -380,12 +380,12 @@ export class Scheduler {
     this.emit({ type: "synced", project: row.name, open: synced.open, added, closed: synced.closed, reconciled, retriaged });
   }
 
-  /** Read again what the project's queued issues wait on, so one whose blocker is done starts. */
+  /** Read again the issues' links: their sub-issues, and what the queue waits on, so one whose blocker is done starts. */
   private refreshQueue(project: Opened): void {
     const { store, project: row } = project.ctx;
     project.held = undefined;
     // Not a failed sync: the issues are current, and each is asked about again before it starts.
-    const reason = refreshQueueBlockers(store, row, () => this.port(project));
+    const reason = refreshIssueLinks(store, row, () => this.port(project));
     if (reason !== undefined && project.blockersError !== reason) this.emit({ type: "skipped", project: row.name, reason });
     project.blockersError = reason;
     this.sayWaiting(project);

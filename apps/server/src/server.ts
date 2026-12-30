@@ -37,7 +37,7 @@ import {
   waitingOn,
   waitingToStart,
   readyToStart,
-  refreshQueueBlockers,
+  refreshIssueLinks,
   blockersText,
   openBlockers,
   labelPriority,
@@ -414,7 +414,7 @@ export function createServer(options: ServerOptions): FastifyInstance {
     const { store, project, config } = ctx;
     const result = syncIssues(store, project, options.run);
     const lines = reportLines(reconcileAndSweep(store, project, config, { run: options.run, github: options.github?.(project) }));
-    const unread = refreshQueueBlockers(store, project, () => options.github?.(project) ?? ghPort(project, options.run));
+    const unread = refreshIssueLinks(store, project, () => options.github?.(project) ?? ghPort(project, options.run));
     if (unread) lines.push(`warning: ${unread}`);
     changed(req.params.key);
     return { ...result, queued: store.listIssues({ project_id: project.id, queued: true }).length, lines };

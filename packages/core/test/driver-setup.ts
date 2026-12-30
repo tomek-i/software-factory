@@ -209,6 +209,7 @@ export function setup(
       return { number, state: pr.state, draft: pr.draft, head, ...(pr.mergeCommit ? { mergeCommit: pr.mergeCommit } : {}) };
     },
     blockedBy: () => new Map(),
+    subIssues: () => new Map(),
     completion: () => new Map(),
     issueState: (number) => ({ number, state: "open", closedBy: [] }),
     closePullRequest: () => {

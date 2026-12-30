@@ -40,6 +40,7 @@ function project(config: FactoryConfigInput = { version: 1 }) {
   const github = {
     issueComments: (n: number) => comments.get(n) ?? [],
     blockedBy: () => new Map(),
+    subIssues: () => new Map(),
     completion: () => new Map(),
     editIssueBody: (number: number, body: string) => {
       edits.push({ number, body });

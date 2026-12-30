@@ -52,7 +52,7 @@ function setup(outcomes: DriveOutcome[], issues = [12], names = ["shop"]) {
       open: (entry) => contexts.find((c) => c.root === entry.path)!,
       trustedConfig: () => factoryConfigSchema.parse({ version: 1 }),
       fetchIssue: () => {},
-      github: () => ({ blockedBy: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
+      github: () => ({ blockedBy: () => new Map(), subIssues: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
       syncIssues: () => ({ open: 0, closed: 0 }),
       reconcile: () => [],
       drive,

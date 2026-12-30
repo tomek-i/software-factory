@@ -400,6 +400,32 @@ export class Store {
     return issue;
   }
 
+  /** Replace an issue's sub-issues, as GitHub just listed them (see refreshSubIssues). One moved here leaves its old parent. */
+  setSubIssues(projectId: string, parent: number, subIssues: SubIssue[]): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM sub_issues WHERE project_id = ? AND parent_number = ?").run(projectId, parent);
+      const insert = this.db.prepare("INSERT OR REPLACE INTO sub_issues (project_id, number, parent_number, position, state) VALUES (?, ?, ?, ?, ?)");
+      for (const [position, sub] of subIssues.entries()) insert.run(projectId, sub.number, parent, position, sub.state);
+    });
+  }
+
+  /** An issue's sub-issues in GitHub's order. The issue's own row says best whether it is open: a merge closes it there first. */
+  subIssuesOf(projectId: string, number: number): SubIssue[] {
+    return this.db
+      .prepare(
+        `SELECT s.number, COALESCE(i.state, s.state) AS state FROM sub_issues s
+         LEFT JOIN issues i ON i.project_id = s.project_id AND i.number = s.number
+         WHERE s.project_id = ? AND s.parent_number = ? ORDER BY s.position`,
+      )
+      .all(projectId, number) as SubIssue[];
+  }
+
+  /** The issue this one is a sub-issue of. */
+  parentOf(projectId: string, number: number): number | undefined {
+    const row = this.db.prepare("SELECT parent_number FROM sub_issues WHERE project_id = ? AND number = ?").get(projectId, number) as { parent_number: number } | undefined;
+    return row?.parent_number;
+  }
+
   /** Record what an issue waits on, as GitHub just said (see refreshBlockers). */
   setBlockers(projectId: string, number: number, blockers: Blocker[]): void {
     this.db.prepare("UPDATE issues SET blockers = ? WHERE project_id = ? AND number = ?").run(JSON.stringify(blockers), projectId, number);

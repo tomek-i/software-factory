@@ -1,4 +1,4 @@
-import { byStartOrder, fetchIssue, ghPort, heldStartLimit, parsePriority, reconcileAndSweep, refreshQueueBlockers, reportLines, syncIssues, type Priority, type CommandRunner, type GithubPort, type Issue } from "@factory/core";
+import { byStartOrder, fetchIssue, ghPort, heldStartLimit, parsePriority, reconcileAndSweep, refreshIssueLinks, reportLines, syncIssues, type Priority, type CommandRunner, type GithubPort, type Issue } from "@factory/core";
 import { isTrustedIssue, type FactoryConfig } from "@factory/shared";
 import { CliError, withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
@@ -14,7 +14,7 @@ export function runSync(cwd: string, run?: CommandRunner, github?: GithubPort, s
     cwd,
     ({ store, project, config }) => {
       const result = syncIssues(store, project, run);
-      const unread = refreshQueueBlockers(store, project, () => github ?? ghPort(project, run));
+      const unread = refreshIssueLinks(store, project, () => github ?? ghPort(project, run));
       const warning = unread ? `warning: ${unread}\n` : "";
       const queued = store.listIssues({ project_id: project.id, queued: true }).length;
       const reconciled = reportLines(reconcileAndSweep(store, project, config, { run, github }));
