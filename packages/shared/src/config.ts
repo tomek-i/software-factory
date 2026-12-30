@@ -166,7 +166,7 @@ const allowedOriginSchema = z.string().superRefine((value, ctx) => {
   const refuse = (message: string) => ctx.addIssue({ code: "custom", message });
   if (!/^https:\/\//i.test(value)) return refuse("must start with https://");
   const [, wildcard, host] = /^https:\/\/(\*\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::\d{1,5})?$/i.exec(value) ?? [];
-  if (!host || !URL.canParse(value)) return refuse("must be an origin such as https://login.example.com or https://*.example.com, without a path, query or login");
+  if (!host || !z.url().safeParse(value).success) return refuse("must be an origin such as https://login.example.com or https://*.example.com, without a path, query or login");
   if (wildcard && (!host.includes(".") || /^[\d.]+$/.test(host))) refuse("a wildcard needs a domain of its own, such as https://*.example.com");
 });
 
