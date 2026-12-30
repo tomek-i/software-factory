@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -37,26 +37,49 @@ function recorder(dir: string, sleepMs: number) {
   return { run: `node "${script}"`, runs };
 }
 
+/**
+ * A check that waits until another one is running too, and records whether it met one. Waiting for
+ * each other, not for a fixed time, so a slow machine that starts one much later still passes.
+ */
+function meeting(dir: string, waitMs: number) {
+  const script = join(dir, "meet.mjs");
+  const log = join(dir, "meet.jsonl");
+  const started = join(dir, "started");
+  mkdirSync(started);
+  writeFileSync(
+    script,
+    [
+      'import { appendFileSync, readdirSync, writeFileSync } from "node:fs";',
+      `const started = ${JSON.stringify(started)};`,
+      'writeFileSync(`${started}/${process.pid}`, "");',
+      `const deadline = Date.now() + ${waitMs};`,
+      "const met = () => readdirSync(started).length > 1;",
+      "while (!met() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));",
+      `appendFileSync(${JSON.stringify(log)}, JSON.stringify(met()) + "\\n");`,
+    ].join("\n"),
+  );
+  return { run: `node "${script}"`, met: () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as boolean) };
+}
+
 /** Two processes, each with its own run's worktree, that reach the quality gate at the same moment. */
-async function twoGates(env: NodeJS.ProcessEnv) {
+async function twoGates(env: NodeJS.ProcessEnv, run: string) {
   const { root } = repoWithRemote({ "README.md": "# demo\n", ".factory/config.yaml": "version: 1\nchecks: []\n" });
-  const dir = tempDir();
-  const check = recorder(dir, 3_000);
   const start = String(Date.now() + 5_000);
   await Promise.all(
     ["run-1-a", "run-2-b"].map((runId, n) => {
       const wt = createWorktree({ root, runId, branch: `factory/${n + 1}-x`, defaultBranch: "main" });
       const roundDir = join(root, ".factory", "runs", runId, "round-1");
-      return promisify(execFile)(process.execPath, [...nodeArgs("gate-worker.ts"), wt.path, roundDir, start, check.run], { env });
+      return promisify(execFile)(process.execPath, [...nodeArgs("gate-worker.ts"), wt.path, roundDir, start, run], { env });
     }),
   );
-  return check.runs();
 }
 
 describe("check slots across processes", () => {
   it("never lets two processes run their checks at once with the default of one slot", async () => {
     const data = tempDir();
-    const [a, b] = await twoGates({ ...process.env, FACTORY_DATA_DIR: data, FACTORY_CHECK_SLOTS: "" });
+    const check = recorder(tempDir(), 3_000);
+    await twoGates({ ...process.env, FACTORY_DATA_DIR: data, FACTORY_CHECK_SLOTS: "" }, check.run);
+    const [a, b] = check.runs();
     expect(b!.start).toBeGreaterThanOrEqual(a!.end);
     // Both gave their slot back.
     expect(readdirSync(checkSlotsDir({ FACTORY_DATA_DIR: data }))).toEqual([]);
@@ -65,8 +88,10 @@ describe("check slots across processes", () => {
   it("lets two processes run their checks at once with two slots", async () => {
     const data = tempDir();
     writeFileSync(join(data, "machine.json"), JSON.stringify({ check_slots: 2 }));
-    const [a, b] = await twoGates({ ...process.env, FACTORY_DATA_DIR: data, FACTORY_CHECK_SLOTS: "" });
-    expect(b!.start).toBeLessThan(a!.end);
+    const check = meeting(tempDir(), 30_000);
+    await twoGates({ ...process.env, FACTORY_DATA_DIR: data, FACTORY_CHECK_SLOTS: "" }, check.run);
+    // With one slot the first check would give up waiting before the second one starts.
+    expect(check.met()).toEqual([true, true]);
   });
 
   it("frees the slot of a process killed while holding it", async () => {
