@@ -129,6 +129,8 @@ factory queue 12 -p p0     # start it before the others; p0 to p3, or `label` to
 factory unqueue 15         # take one back out
 ```
 
+An issue with sub-issues on GitHub is an epic: queueing it queues its sub-issues instead ([Epics](runs.md#epics)).
+
 Issues closed on GitHub drop out of the queue on the next sync.
 What starts first, and what keeps an issue waiting: [Priority and dependencies](runs.md#priority-and-dependencies).
 Whose issues the factory treats as the spec: [Trust](trust.md).
@@ -137,6 +139,7 @@ Whose issues the factory treats as the spec: [Trust](trust.md).
 
 ```sh
 factory run 12             # run issue #12 until it needs you (syncs and queues it first if needed)
+factory run 20             # an epic: run its sub-issues that can start now
 factory run 12 15          # run several at once, up to concurrency.max_runs; lines are prefixed [#12], [#15]
 factory status             # active runs: state, round, cost, waiting gate; -a/--all includes finished ones
 factory logs 12            # events and agent log excerpts; -f/--follow follows a running run

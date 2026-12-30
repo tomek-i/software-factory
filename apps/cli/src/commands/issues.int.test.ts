@@ -35,7 +35,7 @@ const run: CommandRunner = (cmd, args, opts) => {
   if (args[1] === "view") {
     const n = Number(args[2]);
     if (n === 404) return { code: 1, stdout: "", stderr: "Could not resolve to an issue" };
-    return { code: 0, stdout: JSON.stringify(issue(n, n === 9 ? "CLOSED" : "OPEN")), stderr: "" };
+    return { code: 0, stdout: JSON.stringify(issue(n, n === 9 ? "CLOSED" : "OPEN", n === 2 ? "mallory" : "alice")), stderr: "" };
   }
   return { code: 0, stdout: "", stderr: "" };
 };
@@ -105,6 +105,26 @@ describe("issue commands", () => {
     store.close();
   });
 
+  it("queues an epic's sub-issues, shows it as tracked, and takes them off with it", () => {
+    const dir = repo();
+    const epic: CommandRunner = (cmd, args, opts) => {
+      const query = args.join(" ");
+      if (cmd !== "gh" || !query.includes("subIssues")) return run(cmd, args, opts);
+      const repository = { nameWithOwner: "acme/shop" };
+      const nodes = [5, 2].map((number) => ({ number, state: "OPEN", repository }));
+      const answer = (n: string) => ({ repository, subIssues: n === "n1" ? { totalCount: 2, nodes } : { totalCount: 0, nodes: [] } });
+      return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries([...query.matchAll(/n\d+(?=:issue)/g)].map(([n]) => [n, answer(n)])) } }), stderr: "" };
+    };
+    runSync(dir, epic);
+    expect(runQueue(dir, ["2"], true, epic)).toMatch(/^Queued #2 Issue 2\n/);
+    expect(runQueue(dir, ["1"], true, epic, undefined, { priority: "p1" })).toBe("Tracking epic #1 as p1 Issue 1\n  queued its sub-issues #5\n  queued or running before: #2");
+    expect(runIssues(dir, { queued: true }, epic)).toBe("Q #5  Issue 5  @alice  p1\nQ #2  Issue 2  @mallory (untrusted)");
+    expect(runIssues(dir, {}, epic)).toContain("  #1  Issue 1  @alice  p1, tracking 2 sub-issues");
+    expect(runStatus(dir, {}, { run: epic })).toContain("Epics: #1 (tracking 2 sub-issues)");
+    expect(runQueue(dir, ["1"], false, epic)).toBe("Unqueued #1 Issue 1, with #5");
+    expect(runIssues(dir, { queued: true }, epic)).toBe("Q #2  Issue 2  @mallory (untrusted)");
+  });
+
   it("treats an issue the factory created as trusted, also after syncing it again", () => {
     const dir = repo();
     runSync(dir, run);
@@ -129,7 +149,7 @@ describe("issue commands", () => {
   it("fetches an unsynced issue when queueing it, and skips closed ones", () => {
     const dir = repo();
     expect(runQueue(dir, ["5", "9", "404"], true, run)).toBe(
-      "Queued #5 Issue 5\nSkipped #9: issue #9 is closed\nSkipped #404: gh issue view failed: Could not resolve to an issue",
+      "Queued #5 Issue 5\nSkipped #9: Issue #9 is closed.\nSkipped #404: Could not fetch issue #404: gh issue view failed: Could not resolve to an issue",
     );
   });
 

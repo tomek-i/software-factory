@@ -1184,6 +1184,15 @@ describe("backlog", () => {
     ]);
   });
 
+  it("shows a queued epic as tracking its sub-issues, and unqueues it", async () => {
+    server.backlog.issues = [issue({ number: 5, title: "Big feature", queued: true, epic: "tracking 4 sub-issues" })];
+    renderAt("/backlog");
+    const row = within((await screen.findByText("Big feature")).closest("tr")!);
+    expect(row.getByText("tracking 4 sub-issues")).toBeTruthy();
+    await userEvent.setup().click(row.getByRole("button", { name: "Unqueue" }));
+    expect(server.posts.map((p) => p.path)).toEqual(["/api/projects/p1/issues/5/unqueue"]);
+  });
+
   it("queues and unqueues issues, shows their place and trust, and syncs", async () => {
     server.backlog.issues = [
       { number: 5, title: "Queued one", author: "alice", url: "https://github.com/acme/shop/issues/5", labels: [], queued: true, position: 1, priority: null, labelPriority: null, priorityByHand: false, trusted: true, run: null },

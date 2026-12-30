@@ -132,6 +132,7 @@ Each project's open issues.
 - Set an issue's priority here; "p1 (label)" means it comes from the issue's labels (see [Priority and dependencies](runs.md#priority-and-dependencies)).
 - Label badges use the labels' GitHub colors, as of the last sync.
 - Queue and unqueue them from here.
+- A queued epic says "tracking 4 sub-issues" in place of its place in the queue (see [Epics](runs.md#epics)).
 - "Sync now" pulls issues from GitHub and finishes runs whose PR was merged or closed, or whose issue was closed (see [Merging or closing on GitHub](runs.md#merging-or-closing-on-github)).
 
 ### New issue

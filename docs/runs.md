@@ -143,6 +143,28 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - `factory status`, `factory issues`, `factory work` and the Backlog say what an issue waits on: "waiting on #12".
 - Two issues that depend on each other both wait; the text names them.
 
+### Epics
+
+An epic is an issue with sub-issues on GitHub.
+The factory builds the sub-issues, never the epic itself.
+
+- `factory queue 20`, or **Queue** in the web app, queues the epic's open sub-issues.
+  Epics inside it are followed down the same way.
+  If one of the sub-issues can't be read from GitHub, nothing is queued.
+- The epic is tracked, not queued: `factory status`, `factory issues` and the Backlog say "tracking 4 sub-issues", which counts its own open ones.
+- The sub-issues start in the order GitHub lists them, unless a priority or a dependency says otherwise ([Priority and dependencies](#priority-and-dependencies)).
+- Each has its own run, with its own triage, trust check and gates.
+- A sub-issue that is queued already, or has a run going on, is left as it is.
+- A sub-issue added later isn't queued by itself: queue the epic again.
+- `factory unqueue 20` takes off the sub-issues the epic queued that haven't started.
+  One you queued yourself stays, as does a run that is going on.
+- A priority set by hand on a queued epic is set on the sub-issues it queued too.
+  The epic's labels don't count for them.
+- `factory run 20` queues them, runs those that can start now and says what the others wait on.
+- An epic with no open sub-issues left can't be queued: close it on GitHub.
+- An issue that got sub-issues after it was queued doesn't start, and says to queue it again.
+  A run it already had goes on.
+
 ### Its limits
 
 - `concurrency.max_runs` per project. This counts runs other processes are driving too, such as a `factory run` in another terminal.
