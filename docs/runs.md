@@ -102,7 +102,7 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 - Every `github.poll_interval_sec` (default 120 seconds), per project, the worker does what `factory sync` and `factory status` do.
   It syncs the issues, then finishes runs whose PR was merged or closed, or whose issue was closed, on GitHub, and cleans up their worktrees.
   The interval is read from the config on the default branch.
-- It also reads which issues are sub-issues of which, as set on GitHub, for issues in the same repository.
+- It also reads each open issue's parent and sub-issues, as set on GitHub, for issues in the same repository.
   If GitHub can't be read, it says so and keeps what it knew.
 - New and closed issues show in `factory issues` and the web app's Backlog within one interval.
 - It then looks at each run waiting for answers (`needs_info`) whose issue is open and queued.

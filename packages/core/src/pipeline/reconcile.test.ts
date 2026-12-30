@@ -56,7 +56,7 @@ function setup(prs: Record<number, Omit<PullRequestState, "number"> | Error>, re
       return { number, ...pr };
     },
     blockedBy: () => new Map(),
-    subIssues: () => new Map(),
+    hierarchy: () => new Map(),
     completion: () => new Map(),
     issueState: (number) => {
       askedIssues.push(number);

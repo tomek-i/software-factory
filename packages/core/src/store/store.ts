@@ -401,7 +401,25 @@ export class Store {
     return issue;
   }
 
-  /** Replace an issue's sub-issues, as GitHub just listed them (see refreshSubIssues). One moved here leaves its old parent. */
+  /**
+   * Record the parent of an open issue, as GitHub just said (see refreshHierarchy): the only word on a
+   * closed parent, whose own list isn't read. One already known keeps its place in the list.
+   */
+  setParent(projectId: string, number: number, parent: number | undefined): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM sub_issues WHERE project_id = ? AND number = ? AND parent_number IS NOT ?").run(projectId, number, parent ?? null);
+      if (parent === undefined) return;
+      this.db
+        .prepare(
+          `INSERT INTO sub_issues (project_id, number, parent_number, position, state)
+           VALUES (@projectId, @number, @parent, (SELECT COALESCE(MAX(position), -1) + 1 FROM sub_issues WHERE project_id = @projectId AND parent_number = @parent), 'open')
+           ON CONFLICT (project_id, number) DO UPDATE SET state = 'open'`,
+        )
+        .run({ projectId, number, parent });
+    });
+  }
+
+  /** Replace an issue's sub-issues, as GitHub just listed them (see refreshHierarchy). One moved here leaves its old parent. */
   setSubIssues(projectId: string, parent: number, subIssues: SubIssue[]): void {
     this.transaction(() => {
       this.db.prepare("DELETE FROM sub_issues WHERE project_id = ? AND parent_number = ?").run(projectId, parent);
@@ -410,11 +428,11 @@ export class Store {
     });
   }
 
-  /** An issue's sub-issues in GitHub's order. The issue's own row says best whether it is open: a merge closes it there first. */
+  /** An issue's sub-issues in GitHub's order. Closed when either says so: a merge or a sync may have closed it only in one yet. */
   subIssuesOf(projectId: string, number: number): SubIssue[] {
     return this.db
       .prepare(
-        `SELECT s.number, COALESCE(i.state, s.state) AS state FROM sub_issues s
+        `SELECT s.number, CASE WHEN i.state = 'closed' THEN 'closed' ELSE s.state END AS state FROM sub_issues s
          LEFT JOIN issues i ON i.project_id = s.project_id AND i.number = s.number
          WHERE s.project_id = ? AND s.parent_number = ? ORDER BY s.position`,
       )

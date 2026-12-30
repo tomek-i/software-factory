@@ -93,8 +93,9 @@ describe("issue commands", () => {
     const dir = repo();
     const epic: CommandRunner = (cmd, args, opts) => {
       if (cmd !== "gh" || !args.join(" ").includes("subIssues")) return run(cmd, args, opts);
-      const nodes = [{ number: 2, state: "OPEN", repository: { nameWithOwner: "acme/shop" } }];
-      return { code: 0, stdout: JSON.stringify({ data: { repository: { n1: { subIssues: { totalCount: 1, nodes } }, n2: { subIssues: { totalCount: 0, nodes: [] } } } } }), stderr: "" };
+      const repository = { nameWithOwner: "acme/shop" };
+      const nodes = [{ number: 2, state: "OPEN", repository }];
+      return { code: 0, stdout: JSON.stringify({ data: { repository: { n1: { repository, subIssues: { totalCount: 1, nodes } }, n2: { repository, parent: { number: 1, repository }, subIssues: { totalCount: 0, nodes: [] } } } } }), stderr: "" };
     };
     expect(runSync(dir, epic)).toMatch(/^Synced/);
     const store = new Store(join(dir, ".factory", "factory.db"));
@@ -184,7 +185,7 @@ describe("issue commands", () => {
       createReview: () => undefined,
       pullRequestState: (number) => ({ number, state: "merged", draft: false, head: "h", mergeCommit: "c".repeat(40) }),
       blockedBy: () => new Map(),
-      subIssues: () => new Map(),
+      hierarchy: () => new Map(),
       completion: () => new Map(),
       issueState: (number) => ({ number, state: "open", closedBy: [] }),
       closePullRequest: () => undefined,

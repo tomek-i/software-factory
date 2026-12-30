@@ -35,6 +35,13 @@ export interface SubIssue {
   state: "open" | "closed";
 }
 
+/** Where an issue stands among GitHub's parent and sub-issues, those in its own repository. */
+export interface IssueHierarchy {
+  parent?: number;
+  /** In GitHub's order, closed ones too. */
+  subIssues: SubIssue[];
+}
+
 /** An issue or PR another issue depends on. */
 export interface LinkedIssue {
   number: number;
@@ -104,8 +111,8 @@ export interface GithubPort {
   blockedBy(numbers: number[]): Map<number, Readable<LinkedIssue[]>>;
   /** Whether each issue or PR is open, done or dropped; one that doesn't exist is left out. */
   completion(numbers: number[]): Map<number, Readable<LinkedIssue["state"]>>;
-  /** Each issue's sub-issues in this repository, in GitHub's order, closed ones too. Empty on a GitHub without sub-issues. */
-  subIssues(numbers: number[]): Map<number, Readable<SubIssue[]>>;
+  /** Each issue's parent and sub-issues. Empty on a GitHub without sub-issues. */
+  hierarchy(numbers: number[]): Map<number, Readable<IssueHierarchy>>;
   /**
    * Close a PR without merging, with a comment saying why, and delete its branch. A human decision
    * only (`cancelRun` of a run whose issue was closed on GitHub).
@@ -605,31 +612,36 @@ export function ghPort(project: Project, run: CommandRunner = runCommand): Githu
       const answers = readNumbers(numbers, (n) => `issueOrPullRequest(number:${n}){... on Issue{state stateReason} ... on PullRequest{pr:state}}`);
       return new Map([...answers].map(([n, item]) => [n, item === "unreadable" ? item : completionOf(item)]));
     },
-    subIssues(numbers) {
+    hierarchy(numbers) {
       let answers: Map<number, Readable<Record<string, unknown>>>;
       try {
         // 100 is the most sub-issues GitHub lets an issue have, so there is no second page.
-        answers = readNumbers(numbers, (n) => `issue(number:${n}){subIssues(first:100){totalCount nodes{number state repository{nameWithOwner}}}}`);
+        const from = "repository{nameWithOwner}";
+        answers = readNumbers(numbers, (n) => `issue(number:${n}){${from} parent{number ${from}} subIssues(first:100){totalCount nodes{number state ${from}}}}`);
       } catch (err) {
-        if (/Field 'subIssues' doesn't exist/i.test((err as Error).message)) return new Map();
+        if (/Field '(subIssues|parent)' doesn't exist/i.test((err as Error).message)) return new Map();
         throw err;
       }
+      type Node = { number?: unknown; state?: unknown; repository?: { nameWithOwner?: unknown } };
       return new Map(
-        [...answers].map(([n, issue]): [number, Readable<SubIssue[]>] => {
-          if (issue === "unreadable") return [n, issue];
-          const { nodes, totalCount } = (issue.subIssues ?? {}) as { nodes?: unknown; totalCount?: unknown };
+        [...answers].map(([n, answer]): [number, Readable<IssueHierarchy>] => {
+          if (answer === "unreadable") return [n, answer];
+          const issue = answer as Node & { parent?: Node | null; subIssues?: { nodes?: (Node | null)[]; totalCount?: unknown } };
+          const { nodes, totalCount } = issue.subIssues ?? {};
           if (!Array.isArray(nodes)) throw new GithubError(`gh api graphql returned no sub-issues for issue #${n}`);
           if (nodes.includes(null) || totalCount !== nodes.length) return [n, "unreadable"];
-          return [
-            n,
-            (nodes as { number?: unknown; state?: unknown; repository?: { nameWithOwner?: unknown } }[]).flatMap((node): SubIssue[] => {
-              const state = typeof node.state === "string" ? node.state.toLowerCase() : "";
-              if (typeof node.number !== "number" || (state !== "open" && state !== "closed")) throw new GithubError(`gh api graphql returned an unexpected sub-issue of issue #${n}`);
-              const from = node.repository?.nameWithOwner;
-              // The factory works on one repository: a sub-issue elsewhere is not its to run.
-              return typeof from === "string" && from.toLowerCase() !== repo.toLowerCase() ? [] : [{ number: node.number, state }];
-            }),
-          ];
+          // The factory works on one repository: an issue elsewhere is not its to run. Compared with what
+          // GitHub calls this one, as `repo` keeps the old name of a repository that was renamed.
+          const here = (node: Node) => node.repository?.nameWithOwner === issue.repository?.nameWithOwner;
+          const numberOf = (node: Node) => {
+            if (typeof node.number !== "number") throw new GithubError(`gh api graphql returned an unexpected parent or sub-issue of issue #${n}`);
+            return node.number;
+          };
+          const subIssues = (nodes as Node[]).filter(here).map((node): SubIssue => {
+            if (node.state !== "OPEN" && node.state !== "CLOSED") throw new GithubError(`gh api graphql returned an unexpected state for a sub-issue of issue #${n}`);
+            return { number: numberOf(node), state: node.state === "OPEN" ? "open" : "closed" };
+          });
+          return [n, { ...(issue.parent && here(issue.parent) ? { parent: numberOf(issue.parent) } : {}), subIssues }];
         }),
       );
     },

@@ -40,7 +40,7 @@ function project(config: FactoryConfigInput = { version: 1 }) {
   const github = {
     issueComments: (n: number) => comments.get(n) ?? [],
     blockedBy: () => new Map(),
-    subIssues: () => new Map(),
+    hierarchy: () => new Map(),
     completion: () => new Map(),
     editIssueBody: (number: number, body: string) => {
       edits.push({ number, body });
@@ -296,6 +296,21 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
     expect(t.events.filter((e) => e.type === "notice")).toHaveLength(2);
   });
 
+  it("says once that sub-issues can't be read, and still syncs", () => {
+    const p = project();
+    p.local(1);
+    p.gh.open = [];
+    p.local(2);
+    p.gh.open = [{ number: 2, title: "Issue 2", body: "", state: "OPEN", author: { login: "alice" }, labels: [], url: "u/2", updatedAt: "2026-11-01T00:00:00Z" }] as typeof p.gh.open;
+    p.github.hierarchy = () => { throw new Error("HTTP 502"); };
+    const t = scheduler(p);
+    t.s.tick();
+    t.advance(2 * MINUTE);
+    t.s.tick();
+    expect(p.gh.lists).toBe(2);
+    expect(t.events.filter((e) => e.type === "notice" || e.type === "skipped")).toEqual([{ type: "notice", project: "shop", message: "could not read the sub-issues: HTTP 502" }]);
+  });
+
   it("doesn't let a deleted account answer for an issue whose author was deleted", () => {
     const p = project();
     const run = waiting(p, 12, { author: "ghost" });
@@ -353,6 +368,7 @@ describe("Scheduler: answers to triage questions on GitHub", () => {
         if (fail) throw new Error("HTTP 502");
         return [];
       },
+      hierarchy: () => new Map(),
     } as unknown as GithubPort;
     let warn = true;
     const t = scheduler(p, { github: () => github, reconcile: () => (warn ? ["warning: could not check GitHub: HTTP 502", "finished run abc: its PR was merged"] : []) });

@@ -89,7 +89,7 @@ function scheduler(projects: Project[], overrides: Partial<SchedulerOptions> = {
     // No GitHub: the periodic sync has tests of its own (scheduler.sync.test.ts).
     syncIssues: () => ({ open: 0, closed: 0 }),
     reconcile: () => [],
-    github: () => ({ issueComments: () => [], blockedBy: () => new Map(), subIssues: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
+    github: () => ({ issueComments: () => [], blockedBy: () => new Map(), hierarchy: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
     drive: fake.drive,
     now: () => clock,
     stopRequest: () => stop,
@@ -304,7 +304,7 @@ describe("Scheduler: starting queued issues", () => {
   function blocked(links: Record<number, number[]>, states: Record<number, "open" | "done" | "dropped">) {
     const github = {
       issueComments: () => [],
-      subIssues: () => new Map(),
+      hierarchy: () => new Map(),
       blockedBy: (numbers: number[]) => new Map(numbers.map((n) => [n, (links[n] ?? []).map((b) => ({ number: b, state: states[b]! }))])),
       completion: (numbers: number[]) => new Map(numbers.map((n) => [n, states[n]!])),
     } as unknown as GithubPort;
@@ -376,7 +376,7 @@ describe("Scheduler: starting queued issues", () => {
   it("holds only the issue GitHub won't say everything about", () => {
     const shop = project("shop");
     shop.queue(1, 2);
-    const github = { issueComments: () => [], subIssues: () => new Map(), completion: () => new Map(), blockedBy: (numbers: number[]) => new Map(numbers.map((n) => [n, n === 1 ? "unreadable" : []])) } as unknown as GithubPort;
+    const github = { issueComments: () => [], hierarchy: () => new Map(), completion: () => new Map(), blockedBy: (numbers: number[]) => new Map(numbers.map((n) => [n, n === 1 ? "unreadable" : []])) } as unknown as GithubPort;
     const { s, issues, events } = scheduler([shop], { github: () => github });
     s.tick();
     expect(issues()).toEqual([2]);
@@ -436,7 +436,7 @@ describe("Scheduler: starting queued issues", () => {
     shop.queue(1);
     blog.queue(2);
     blog.store.writeState(blog.store.createRun({ project_id: blog.row.id, title: "Issue 2", issue_number: 2 }).id, "build");
-    const failing = { issueComments: () => [], subIssues: () => new Map(), blockedBy: () => { throw new Error("no network"); } } as unknown as GithubPort;
+    const failing = { issueComments: () => [], hierarchy: () => new Map(), blockedBy: () => { throw new Error("no network"); } } as unknown as GithubPort;
     const { s, issues, events } = scheduler([shop, blog], { github: () => failing });
     s.tick();
     expect(issues()).toEqual([2]);
