@@ -47,17 +47,17 @@ except Exception as e: print('direct: blocked', e)" ;;
       docker run "${hardened[@]}" "${bind[@]}" factory-base sh -c 'git config --global --add safe.directory /work; id -u; git status --short | head; git log -1 --oneline; git config core.autocrlf; stat -c "%a %U" package.json; git -c user.name=spike -c user.email=spike@localhost commit --allow-empty -qm "spike: from the container" && git log -1 --oneline'
       echo "read on the host:"; git -C "$tree" log -1 --oneline ;;
     bind)
-      timed docker run "${hardened[@]}" "${proxied[@]}" "${bind[@]}" -v factory-spike-store:/home/node/.local factory-base sh -c 'pnpm install --frozen-lockfile'
-      timed docker run "${hardened[@]}" "${bind[@]}" factory-base sh -c 'pnpm test:unit' ;;
+      timed docker run "${hardened[@]}" "${proxied[@]}" "${bind[@]}" factory-base sh -c 'pnpm install --frozen-lockfile'
+      timed docker run "${hardened[@]}" "${proxied[@]}" "${bind[@]}" factory-base sh -c 'pnpm test:unit' ;;
     volume)
       timed docker run "${hardened[@]}" -v factory-spike-work:/work -v "$common:/repo-git:ro" factory-base sh -c "git config --global --add safe.directory /repo-git; git clone -q --no-hardlinks /repo-git . && git checkout -q $(git -C "$tree" rev-parse HEAD)"
-      timed docker run "${hardened[@]}" "${proxied[@]}" -v factory-spike-work:/work -v factory-spike-store:/home/node/.local factory-base sh -c 'pnpm install --frozen-lockfile'
-      timed docker run "${hardened[@]}" -v factory-spike-work:/work factory-base sh -c 'pnpm test:unit'
+      timed docker run "${hardened[@]}" "${proxied[@]}" -v factory-spike-work:/work factory-base sh -c 'pnpm install --frozen-lockfile'
+      timed docker run "${hardened[@]}" "${proxied[@]}" -v factory-spike-work:/work factory-base sh -c 'pnpm test:unit'
       # Commits come back to the host as a bundle.
       docker run "${hardened[@]}" -v factory-spike-work:/work factory-base sh -c 'git -c user.name=spike -c user.email=spike@localhost commit --allow-empty -qm "spike: from the volume"; git bundle create - HEAD~1..HEAD' > "$here/.bundle" && git -C "$tree" bundle verify "$here/.bundle" ;;
     checks)
       for check in 'pnpm run lint' 'pnpm run typecheck' 'pnpm run build' 'pnpm run test'; do
-        timed docker run "${hardened[@]}" "${proxied[@]}" -v factory-spike-work:/work factory-base sh -c "$check" 2>&1 | tail -n 15
+        timed docker run "${hardened[@]}" "${proxied[@]}" -v factory-spike-work:/work factory-base sh -c "$check" 2>&1 | tail -n 60
       done ;;
     capture)
       docker run -d --name factory-spike-app --init -e PORT=4555 -p 127.0.0.1:4555:4555 factory-base node -e 'require("http").createServer((q,r)=>r.end("from the container")).listen(process.env.PORT,"0.0.0.0")' >/dev/null
@@ -84,7 +84,7 @@ except Exception as e: print('direct: blocked', e)" ;;
       docker image inspect factory-dotnet --format '{{.Size}} bytes' ;;
     clean)
       docker rm -f factory-egress factory-spike-app factory-spike-kill 2>/dev/null
-      docker volume rm factory-spike-work factory-spike-store; docker network rm factory-inside
+      docker volume rm factory-spike-work; docker network rm factory-inside
       docker image rm factory-dotnet factory-base; rm -f "$overlay" "$here/.bundle" "$here/.turn.jsonl" ;;
     *) echo "unknown step $step" ;;
   esac
