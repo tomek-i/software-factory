@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import type { APIResponse, Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page, Request, Route } from "playwright";
 import { CAPTURE_WIDTHS, MAX_STEP_WAIT_MS, type CapturePage, type WalkthroughStep } from "@factory/shared";
 import { findNarrate } from "./narrate.js";
 
@@ -150,54 +150,85 @@ export function redirectsAway(status: number, location: string | undefined, requ
  * and which way it went (watchTrip), since only the first request of a redirect chain does.
  */
 async function sameOriginOnly(context: BrowserContext, origin: string, allowOrigins: string[]): Promise<void> {
-  await context.route("**/*", async (route) => {
+  const guard = async (route: Route) => {
     const request = route.request();
-    if (!request.isNavigationRequest() || request.frame().parentFrame() !== null) return route.continue();
+    if (!topNavigation(request)) return route.continue();
     if (originOf(request.url()) !== origin && !originListed(request.url(), allowOrigins)) return route.abort("blockedbyclient");
     // Fetched here without following redirects, so a Location to another site never reaches the browser.
-    let response: APIResponse;
+    const response = await route.fetch({ maxRedirects: 0 });
+    if (redirectsAway(response.status(), response.headers()["location"], request.url(), origin, allowOrigins)) return route.abort("blockedbyclient");
+    return route.fulfill({ response });
+  };
+  await context.route("**/*", async (route) => {
     try {
-      response = await route.fetch({ maxRedirects: 0 });
+      await guard(route);
     } catch {
       // The app is gone (it crashed, or the capture was cancelled). Nothing awaits this handler, so an
       // error thrown here would end the factory, and the page would wait for its answer until the timeout.
       // The context may be closed by now too, which ends the request just as well.
-      return route.abort("failed").catch(() => undefined);
+      await route.abort("failed").catch(() => undefined);
     }
-    if (redirectsAway(response.status(), response.headers()["location"], request.url(), origin, allowOrigins)) return route.abort("blockedbyclient");
-    return route.fulfill({ response });
   });
 }
 
+/** Whether a request loads a page into a top frame. A popup's first request comes before it has a frame. */
+function topNavigation(request: Request): boolean {
+  if (!request.isNavigationRequest()) return false;
+  try {
+    return request.frame().parentFrame() === null;
+  } catch {
+    return true;
+  }
+}
+
 /** Where a page went, as far as the guard can't see or stop it. */
-interface Trip {
+export interface Trip {
   /** It was sent through an origin that is neither the app's nor listed. */
   strayed: boolean;
-  /** A page outside the app was on screen, if only for a moment, so a video may show it. */
-  shownOutside: boolean;
-  /** The listed origins it asked for anything. */
-  used: Set<string>;
+  /** How often a page outside the app came on screen, if only for a moment. */
+  shownOutside: number;
+  /** It asked a listed origin for something. */
+  usedListed: boolean;
 }
 
 function watchTrip(page: Page, origin: string, allowOrigins: string[]): Trip {
-  const trip: Trip = { strayed: false, shownOutside: false, used: new Set() };
+  const trip: Trip = { strayed: false, shownOutside: 0, usedListed: false };
   page.on("request", (request) => {
     const from = originOf(request.url());
     if (from === undefined || from === origin) return;
     // Every hop of a redirect chain is a request of its own here.
-    if (originListed(from, allowOrigins)) trip.used.add(from);
-    else if (request.isNavigationRequest() && request.frame().parentFrame() === null) trip.strayed = true;
+    if (originListed(from, allowOrigins)) trip.usedListed = true;
+    else if (topNavigation(request)) trip.strayed = true;
   });
   page.on("framenavigated", (frame) => {
-    if (frame.parentFrame() === null && leftApp(frame.url(), origin)) trip.shownOutside = true;
+    if (frame.parentFrame() === null && leftApp(frame.url(), origin)) trip.shownOutside++;
   });
   return trip;
+}
+
+/**
+ * Screenshot the page into `file`, unless it shows anything but the app: then nothing is written and
+ * this is false. Checked again afterwards, as the page can leave while the picture is taken.
+ */
+export async function shootApp(page: Page, origin: string, trip: Trip, file: string, fullPage: boolean): Promise<boolean> {
+  const shownBefore = trip.shownOutside;
+  const onApp = () => !leftApp(page.url(), origin) && !trip.strayed && trip.shownOutside === shownBefore;
+  if (!onApp()) return false;
+  const image = await page.screenshot({ fullPage });
+  if (!onApp()) return false;
+  writeFileSync(file, image);
+  return true;
+}
+
+/** The text without the queries of its URLs, whatever their scheme, and of paths such as `/cb?token=x`. */
+export function withoutQueries(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, "$1?...").replace(/[?#][^\s'"]*=[^\s'"]*/g, "?...");
 }
 
 /** `hideQueries`: around a login a query can carry the session, and signals are published in the PR. */
 function watchSignals(page: Page, origin: string, hideQueries: boolean): string[] {
   const signals: string[] = [];
-  const add = (text: string) => signals.push(originFree(hideQueries ? text.replace(/(https?:\/\/[^\s?#]*)[?#][^\s)]*/g, "$1?...") : text, origin).slice(0, 500));
+  const add = (text: string) => signals.push(originFree(hideQueries ? withoutQueries(text) : text, origin).slice(0, 500));
   // URLs already reported with their HTTP status; Chromium reports the same failure up to three times.
   const answered = new Set<string>();
   page.on("console", (msg) => {
@@ -242,12 +273,8 @@ export async function shootPages(browser: Browser, baseUrl: string, pages: Captu
           // Let client-side rendering and late requests settle; an app that never goes idle is shot anyway.
           await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
           // Never shoot (and publish) anything but the app itself.
-          if (leftApp(page.url(), origin) || trip.strayed) {
-            shots.push({ width, signals, error: NOT_SHOT });
-            continue;
-          }
-          await page.screenshot({ path: file, fullPage: true });
-          shots.push({ width, file, signals });
+          if (await shootApp(page, origin, trip, file, true)) shots.push({ width, file, signals });
+          else shots.push({ width, signals, error: NOT_SHOT });
         } catch (err) {
           shots.push({ width, signals, error: blockedByGuard(err) ? NOT_SHOT : (err as Error).message.split("\n")[0] });
         }
@@ -271,8 +298,8 @@ export interface Walkthrough {
   narrated?: string;
   /** Why there is no narrated video although the plan asked for one. For the report and the PR. */
   narrationProblem?: string;
-  /** The origins of `app.allow_origins` the pages asked for anything, for the narrated recording. */
-  usedOrigins?: string[];
+  /** A page asked a site of `app.allow_origins` for something, so it can't be narrated. */
+  usedListedOrigin?: boolean;
   /** Why the walkthrough stopped early, e.g. `step 3 (click "Save"): timeout`. */
   problem?: string;
   signals: string[];
@@ -320,7 +347,7 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
     const all: WalkthroughStep[] = steps[0]?.action === "goto" ? steps : [{ action: "goto", path: "/" }, ...steps];
     for (const [i, step] of all.entries()) {
       try {
-        await runStep(page, step, origin, outDir, out);
+        await runStep(page, step, origin, trip, outDir, out);
         out.ran++;
       } catch (err) {
         blocked = blockedByGuard(err);
@@ -338,12 +365,13 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
   } catch (err) {
     out.problem ??= (err as Error).message.split("\n")[0];
   } finally {
-    // However the walkthrough ended, a page that is not the app means the video may show it.
-    const left = blocked || trip?.strayed || trip?.shownOutside || (page !== undefined && leftApp(page.url(), origin));
-    if (trip?.used.size) out.usedOrigins = [...trip.used];
-    if (left) out.problem = `${out.problem ?? "the walkthrough left the app"}; the video was discarded, as it may show a page outside the app`;
     const video = page?.video();
     await context.close();
+    // However the walkthrough ended, a page that is not the app means the video may show it. Only
+    // now, as it was recorded until here.
+    const left = blocked || trip?.strayed || !!trip?.shownOutside || (page !== undefined && leftApp(page.url(), origin));
+    if (trip?.usedListed) out.usedListedOrigin = true;
+    if (left) out.problem = `${out.problem ?? "the walkthrough left the app"}; the video was discarded, as it may show a page outside the app`;
     if (video) {
       try {
         const recorded = await video.path();
@@ -362,7 +390,7 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
   return out;
 }
 
-async function runStep(page: Page, step: WalkthroughStep, origin: string, outDir: string, out: Walkthrough): Promise<void> {
+async function runStep(page: Page, step: WalkthroughStep, origin: string, trip: Trip, outDir: string, out: Walkthrough): Promise<void> {
   switch (step.action) {
     case "goto":
       await page.goto(new URL(step.path, origin).href, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
@@ -377,9 +405,8 @@ async function runStep(page: Page, step: WalkthroughStep, origin: string, outDir
       await page.waitForTimeout(Math.min(step.ms, MAX_STEP_WAIT_MS));
       return;
     case "screenshot": {
-      if (leftApp(page.url(), origin)) throw new Error("the page is no longer the app");
       const file = join(outDir, `step-${step.name}.png`);
-      await page.screenshot({ path: file });
+      if (!(await shootApp(page, origin, trip, file, false))) throw new Error("the page is no longer the app");
       out.screenshots.push(file);
       return;
     }

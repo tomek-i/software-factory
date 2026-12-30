@@ -16,7 +16,10 @@ export function spawnAndWait(
     log: number;
     timeoutMs: number;
     signal?: AbortSignal;
-    /** `cmd` is a whole command line for the shell. */
+    /**
+     * `cmd` is a whole command line for the shell, one the project wrote. Off Windows, what it leaves
+     * running in its group is killed when it ends; on Windows that can't be found any more.
+     */
     shell?: boolean;
     /**
      * Off Windows: send the command SIGTERM and wait this long before killing its process group, for
@@ -86,7 +89,7 @@ export function spawnAndWait(
       if (killTimer) {
         clearTimeout(killTimer);
         killGroup();
-      }
+      } else if (shell && process.platform !== "win32") killGroup();
       done();
       resolve({ code: stopped ? null : code, stdout });
     });

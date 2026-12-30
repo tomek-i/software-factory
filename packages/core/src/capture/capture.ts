@@ -135,7 +135,13 @@ async function narrate(request: CaptureRequest, baseUrl: string, walkthrough: Wa
     walkthrough.narrationProblem = "not narrated, as the silent walkthrough did not finish";
     return;
   }
-  const result = await renderNarrated({ narrate: cli, scene, outDir: request.outDir, session, allowOrigins: walkthrough.usedOrigins, signal: request.signal, run });
+  // narrate would have to be allowed the login site, and then it also records that site's own pages.
+  // This run showed none, but a session that expires during the longer one could.
+  if (walkthrough.usedListedOrigin) {
+    walkthrough.narrationProblem = "not narrated, as the app uses a site from app.allow_origins, whose pages narrate can't keep out of a video";
+    return;
+  }
+  const result = await renderNarrated({ narrate: cli, scene, outDir: request.outDir, session, signal: request.signal, run });
   if ("video" in result) walkthrough.narrated = result.video;
   else walkthrough.narrationProblem = result.problem;
 }
@@ -167,6 +173,10 @@ async function withApp(request: CaptureRequest, cwd: string, label: string, use:
   request.signal?.addEventListener("abort", onAbort);
   // In the run folder, not the worktree: it signs in whoever has it, so nothing may commit or upload it.
   const session = join(request.outDir, `session-${label}.json`);
+  // Windows can hold a file a moment longer than the process that had it open.
+  const dropSession = () => rmSync(session, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // Ctrl+C ends the factory without running the `finally` below.
+  process.on("exit", dropSession);
   try {
     if (request.app.sign_in) {
       const problem = await signIn({ command: request.app.sign_in, cwd, port, portEnv: request.app.port_env, passEnv: request.app.env, url: server.url, session, logFile: join(request.outDir, `sign-in-${label}.log`), signal: request.signal });
@@ -178,9 +188,12 @@ async function withApp(request: CaptureRequest, cwd: string, label: string, use:
     return `capturing the ${label} app failed: ${(err as Error).message.split("\n")[0]}`;
   } finally {
     request.signal?.removeEventListener("abort", onAbort);
-    await server.stop();
-    // Windows can hold a file a moment longer than the process that had it open.
-    rmSync(session, { force: true, maxRetries: 5, retryDelay: 200 });
+    try {
+      await server.stop();
+    } finally {
+      process.off("exit", dropSession);
+      dropSession();
+    }
   }
 }
 
@@ -200,8 +213,18 @@ async function withBeforeWorktree(
   const git = (args: string[]) => run("git", args, { cwd: root });
   const remove = () => {
     const removed = git(["worktree", "remove", "--force", path]);
+    // On Windows git gives up on paths longer than it can delete, such as an app's node_modules.
+    let problem = removed.code === 0 ? undefined : removed.stderr || removed.stdout;
+    if (problem !== undefined) {
+      try {
+        rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+        problem = undefined;
+      } catch (err) {
+        problem = (err as Error).message;
+      }
+    }
     git(["worktree", "prune"]);
-    if (removed.code !== 0) warnings.push(`could not remove the temporary worktree ${path}: ${removed.stderr || removed.stdout}`);
+    if (problem !== undefined) warnings.push(`could not remove the temporary worktree ${path}: ${problem}`);
   };
   // A leftover from a run that was killed mid-capture.
   if (existsSync(path)) remove();

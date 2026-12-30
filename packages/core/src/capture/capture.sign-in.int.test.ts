@@ -25,7 +25,7 @@ require("http").createServer((req, res) => {
   const cookies = Object.fromEntries((req.headers.cookie ?? "").split("; ").map((c) => c.split("=")));
   if (url.pathname === "/favicon.ico") return res.end();
   if (url.searchParams.has("token")) return res.writeHead(307, { "set-cookie": "fresh=1; Path=/", location: url.pathname }).end();
-  if (!cookies.fresh) return res.writeHead(307, { location: process.env.LOGIN_URL + "?back=" + encodeURIComponent(url.href) }).end();
+  if (process.env.LOGIN_URL && !cookies.fresh) return res.writeHead(307, { location: process.env.LOGIN_URL + "?back=" + encodeURIComponent(url.href) }).end();
   res.setHeader("content-type", "text/html");
   res.end(page(cookies.user));
 }).listen(Number(process.env.PORT), "127.0.0.1");
@@ -36,6 +36,8 @@ require("fs").writeFileSync(process.env.FACTORY_SESSION_FILE, JSON.stringify({ c
 `;
 
 const servers: Server[] = [];
+/** The folders captures wrote to, newest last. */
+const dirs: string[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
   delete process.env.LOGIN_URL;
@@ -55,10 +57,12 @@ async function site(answer: (back: string, ...args: Parameters<RequestListener>)
 }
 
 async function capture(login: string, app: Partial<ReturnType<typeof appConfig>>, options: { signal?: AbortSignal; run?: CommandRunner; say?: string } = {}) {
-  process.env.LOGIN_URL = `${login}/handshake`;
+  // Without a login site the app never sends the browser away for a token.
+  if (login) process.env.LOGIN_URL = `${login}/handshake`;
   const { root } = repoWithRemote({ "app.js": APP, "sign-in.js": SIGN_IN, ".gitignore": ".worktrees/\n" });
   const worktree = createWorktree({ root, runId: "r1", branch: "factory/1-x", defaultBranch: "main" });
   const outDir = join(tempDir(), "capture");
+  dirs.push(outDir);
   const result = await playwrightCapture({ id: "p", name: "demo", repo_path: root, github_repo: "o/r", created_at: "" }, options.run).capture({
     runId: "r1",
     root,
@@ -88,8 +92,25 @@ const appConfig = () => ({
 });
 
 describe.skipIf(!available)("playwrightCapture behind a login (real browser)", () => {
-  it("shoots after and before signed in, passing through a listed login site, and gives narrate the same session", async () => {
+  it("shoots after and before signed in, passing through a listed login site, without a narrated video", async () => {
     const login = await site((back, _req, res) => res.writeHead(307, { location: `${back}?token=1` }).end());
+    const narrate = join(tempDir("fake-narrate-"), "narrate.mjs");
+    writeFileSync(narrate, "throw new Error('narrate must not run');");
+    const { result } = await capture(login.origin, { allow_origins: [login.origin], narrate }, { say: "Hello." });
+
+    expect(result).toMatchObject({ status: "captured", beforeProblem: undefined });
+    const shots = [...result.pages[0]!.after, ...result.pages[0]!.before!];
+    expect(shots).toHaveLength(4);
+    // No "signed out" error: every page was the signed-in one.
+    for (const shot of shots) expect(shot).toMatchObject({ file: expect.any(String) as string, signals: [] });
+    expect(result.walkthrough).toMatchObject({ ran: 1, signals: [], video: expect.any(String) as string });
+    expect(result.walkthrough!.problem).toBeUndefined();
+    expect(result.walkthrough!.narrated).toBeUndefined();
+    expect(result.walkthrough!.narrationProblem).toMatch(/^not narrated, as the app uses a site from app\.allow_origins/);
+    expect(login.hits.length).toBeGreaterThan(0);
+  });
+
+  it("narrates with the same session when no login site is needed", async () => {
     // A stand-in for narrate.mjs that keeps what it was called with, and the session it could read.
     const narrate = join(tempDir("fake-narrate-"), "narrate.mjs");
     writeFileSync(
@@ -100,24 +121,16 @@ const after = (name) => args[args.indexOf(name) + 1];
 const video = after("--out") + "/walkthrough.mp4";
 writeFileSync(video, "video");
 const user = JSON.parse(readFileSync(after("--storage-state"), "utf8")).cookies[0].value;
-writeFileSync(new URL("seen.json", import.meta.url), JSON.stringify({ user, origin: after("--allow-origin") }));
+writeFileSync(new URL("seen.json", import.meta.url), JSON.stringify({ user, allows: args.includes("--allow-origin") }));
 console.log(JSON.stringify({ ok: true, video }));
 `,
     );
     const run: CommandRunner = (cmd, args, options) => (cmd === "ffmpeg" ? { code: 0, stdout: "", stderr: "" } : runCommand(cmd, args, options));
-    const { result } = await capture(login.origin, { allow_origins: [login.origin], narrate }, { run, say: "Hello." });
+    const { result } = await capture("", { narrate }, { run, say: "Hello." });
 
-    expect(result).toMatchObject({ status: "captured", beforeProblem: undefined });
-    const shots = [...result.pages[0]!.after, ...result.pages[0]!.before!];
-    expect(shots).toHaveLength(4);
-    // No "signed out" error: every page was the signed-in one.
-    for (const shot of shots) expect(shot).toMatchObject({ file: expect.any(String) as string, signals: [] });
-    expect(result.walkthrough).toMatchObject({ ran: 1, signals: [], usedOrigins: [login.origin] });
-    expect(result.walkthrough!.problem).toBeUndefined();
     expect(result.walkthrough!.narrationProblem).toBeUndefined();
     expect(existsSync(result.walkthrough!.narrated!)).toBe(true);
-    expect(JSON.parse(readFileSync(join(narrate, "..", "seen.json"), "utf8"))).toEqual({ user: "demo", origin: login.origin });
-    expect(login.hits.length).toBeGreaterThan(0);
+    expect(JSON.parse(readFileSync(join(narrate, "..", "seen.json"), "utf8"))).toEqual({ user: "demo", allows: false });
   });
 
   it("never publishes a listed site's own page, nor a page that came through a site that isn't listed", async () => {
@@ -147,6 +160,22 @@ console.log(JSON.stringify({ ok: true, video }));
     const lines = result.problem!.split("\n");
     expect(lines[0]).toBe("the sign-in failed (after): the command ended with code 2");
     expect(lines.slice(1).join("\n")).toContain("no such user");
+  });
+
+  it("deletes the session when the factory exits while it is in use", async () => {
+    const seen: boolean[] = [];
+    const login = await site((back, _req, res) => {
+      if (!seen.length) {
+        const file = join(dirs.at(-1)!, "session-after.json");
+        seen.push(existsSync(file));
+        // What process.exit runs, without ending the test: the session's listener is the last one.
+        process.listeners("exit").at(-1)!(0);
+        seen.push(existsSync(file));
+      }
+      res.writeHead(307, { location: `${back}?token=1` }).end();
+    });
+    await capture(login.origin, { allow_origins: [login.origin] });
+    expect(seen).toEqual([true, false]);
   });
 
   it("deletes the session when capture is cancelled after signing in", async () => {

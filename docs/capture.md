@@ -77,6 +77,7 @@ To turn it on, tell the factory how to start your app ([Configuration: app](conf
 - If the command fails, takes longer than 3 minutes or writes no session, there are no screenshots.
   The report has the end of its output, and the run goes on.
 - The session file is kept in the run folder, never uploaded, and deleted as soon as the shots are done.
+- The command must not leave anything running.
 - Use a test user with test data: everyone who can see the PR sees what that user sees.
 - The before shots use the command as the default branch has it.
 
@@ -86,8 +87,9 @@ Some login services, such as Clerk's development sites, send the browser to thei
 - A page may then be redirected through it on its way back to the app.
 - A page that ends there is still not shot.
 - If a page of that site was on screen during the walkthrough, even for a moment, the video is discarded.
-- The narrated video may use only the listed addresses the silent recording used.
-- With a session or a listed site, the URLs in reported errors are shortened to leave out their query, which can hold the session.
+- A walkthrough that used such a site isn't narrated: narrate can't keep that site's own pages out of its video.
+  The PR gets the silent video.
+- With a session or a listed site, addresses in reported errors are shortened to leave out their query, which can hold the session.
 
 ## Shooting
 
@@ -124,7 +126,7 @@ Some login services, such as Clerk's development sites, send the browser to thei
 - It renders the scene with `--untrusted`. Narrate then:
   - refuses `eval`, `uploadFile` and other sites;
   - types `${NAME}` in a fill value as written;
-  - stops without a video if the app sends the browser to another origin (but the listed ones the silent recording used).
+  - stops without a video if the app sends the browser to another origin.
 - It narrates only after the silent walkthrough went through every step.
 - So a walkthrough that fails is not spoken (and, with a cloud voice, paid for) first.
 - The CLI gets the app's minimal environment plus `PLAYWRIGHT_BROWSERS_PATH`, `NARRATE_HOME`, `NARRATE_GEMINI_API_KEY` and `NARRATE_ELEVENLABS_API_KEY`.

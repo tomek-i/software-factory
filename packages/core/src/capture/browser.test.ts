@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { leftApp, originListed, redirectsAway } from "./browser.js";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "playwright";
+import { tempDir } from "../../test/helpers.js";
+import { leftApp, originListed, redirectsAway, shootApp, withoutQueries, type Trip } from "./browser.js";
 
 const origin = "http://127.0.0.1:4701";
 
@@ -37,6 +41,41 @@ describe("redirectsAway", () => {
     const allowed = ["https://*.clerk.accounts.dev"];
     expect(redirectsAway(307, "https://app-1.clerk.accounts.dev/v1/client/handshake?x=1", from, origin, allowed)).toBe(false);
     expect(redirectsAway(307, "https://evil.example/?x=.clerk.accounts.dev", from, origin, allowed)).toBe(true);
+  });
+});
+
+describe("shootApp", () => {
+  const trip = (): Trip => ({ strayed: false, shownOutside: 0, usedListed: false });
+  /** A page at `url`; `during` happens while the picture is taken. */
+  const page = (url: { now: string }, during: () => void = () => undefined) =>
+    ({ url: () => url.now, screenshot: async () => (during(), Buffer.from("image")) }) as unknown as Page;
+
+  it("writes the picture of a page that stays on the app, even after an earlier trip", async () => {
+    const file = join(tempDir(), "shot.png");
+    expect(await shootApp(page({ now: `${origin}/` }), origin, { ...trip(), shownOutside: 1 }, file, true)).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe("image");
+  });
+
+  it("writes nothing when the page is elsewhere, or goes there while the picture is taken", async () => {
+    const file = join(tempDir(), "shot.png");
+    const at = { now: `${origin}/` };
+    expect(await shootApp(page(at, () => (at.now = "https://login.example.com/")), origin, trip(), file, true)).toBe(false);
+    expect(await shootApp(page(at), origin, trip(), file, true)).toBe(false);
+    // Gone and back again before the check.
+    const there = trip();
+    expect(await shootApp(page({ now: `${origin}/` }, () => there.shownOutside++), origin, there, file, true)).toBe(false);
+    expect(await shootApp(page({ now: `${origin}/` }), origin, { ...trip(), strayed: true }, file, true)).toBe(false);
+    expect(existsSync(file)).toBe(false);
+  });
+});
+
+describe("withoutQueries", () => {
+  it("drops the query of any URL or path, and keeps the rest of the text", () => {
+    expect(withoutQueries("request failed: GET https://a.test/x?token=1&b=(2) (net::ERR_FAILED)")).toBe("request failed: GET https://a.test/x?... (net::ERR_FAILED)");
+    expect(withoutQueries("WebSocket connection to 'wss://a.test/hmr?token=1' failed")).toBe("WebSocket connection to 'wss://a.test/hmr?...' failed");
+    expect(withoutQueries("could not load /cb?token=1, sorry")).toBe("could not load /cb?... sorry");
+    expect(withoutQueries("at http://a.test/#access_token=1")).toBe("at http://a.test/?...");
+    expect(withoutQueries("Really? Yes: issue #12 (a=b)")).toBe("Really? Yes: issue #12 (a=b)");
   });
 });
 

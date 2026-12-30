@@ -92,8 +92,6 @@ export interface NarrateRequest {
   outDir: string;
   /** The signed-in session the silent run used (a Playwright storage state file). */
   session?: string;
-  /** The listed origins the silent run used: narrate takes no wildcards, and blocks every other request. */
-  allowOrigins?: string[];
   signal?: AbortSignal;
   timeoutMs?: number;
   /** For the ffmpeg check. */
@@ -133,7 +131,6 @@ export async function renderNarrated(request: NarrateRequest): Promise<{ video: 
         "--site",
         request.scene.site,
         ...(request.session ? ["--storage-state", request.session] : []),
-        ...(request.allowOrigins?.length ? ["--allow-origin", ...request.allowOrigins] : []),
         // One JSON result on stdout; it also refuses to hand back a video without a voice.
         "--json",
         "--log",
