@@ -50,7 +50,7 @@ function scheduler(projects: Project[], overrides: Partial<SchedulerOptions> = {
     open: (entry) => projects.find((p) => p.entry.path === entry.path)!.ctx,
     trustedConfig: (ctx) => projects.find((p) => p.ctx === ctx)!.trusted,
     fetchIssue: () => {},
-    github: () => ({ blockedBy: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
+    github: () => ({ blockedBy: () => new Map(), hierarchy: () => new Map(), completion: () => new Map() }) as unknown as GithubPort,
     syncIssues: () => ({ open: 0, closed: 0 }),
     reconcile: () => [],
     drive,

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { isTrustedAuthor, STAGES, type FactoryConfig, type RunState } from "@factory/shared";
 import { FactoryEvents, type FactoryEvent } from "../events.js";
 import { blockersText, refreshBlockers } from "../github/dependencies.js";
+import { refreshHierarchy } from "../github/hierarchy.js";
 import { fetchIssue, syncIssues, type SyncResult } from "../github/issues.js";
 import { FACTORY_MARKER_PREFIX, ghPort, type GithubPort, type IssueComment } from "../github/port.js";
 import type { DriveOutcome } from "../pipeline/driver.js";
@@ -54,7 +55,7 @@ export type SchedulerEvent =
   | { type: "failed"; project: string; issue: number; error: string }
   /** Something the scheduler could not use: a project that doesn't open, an issue it couldn't fetch. */
   | { type: "skipped"; project: string; issue?: number; reason: string }
-  | { type: "notice"; project: string; issue: number; message: string }
+  | { type: "notice"; project: string; issue?: number; message: string }
   /** A queued issue is held back by what it depends on; said once, and again when that changes. */
   | { type: "waiting"; project: string; issue: number; reason: string }
   /** A tick went wrong (the project list or a database could not be read); the next one tries again. */
@@ -154,6 +155,8 @@ interface Opened {
   syncError?: string;
   /** Why reading what its queued issues depend on last failed, so it is said once. */
   blockersError?: string;
+  /** Why reading its issues' sub-issues last failed, so it is said once. */
+  hierarchyError?: string;
   /** Issues GitHub said are still blocked when they were about to start; asked about again at the next sync. */
   held?: Set<number>;
   /** The warnings of its last reconcile, so one that persists is said once. */
@@ -360,11 +363,11 @@ export class Scheduler {
       // Reconciling asks the same GitHub: it waits for the next interval with the sync. What the queue
       // waits on is still read: a sync that keeps failing must not hold an issue whose blocker is done.
       this.syncFailed(project, err);
-      this.refreshQueue(project);
+      this.refreshLinks(project);
       return;
     }
     project.syncError = undefined;
-    this.refreshQueue(project);
+    this.refreshLinks(project);
     const added = [...openNumbers()].filter((n) => !before.has(n)).length;
     // The working-copy config, as `factory sync` and `factory status` use it.
     const reconcile =
@@ -380,9 +383,12 @@ export class Scheduler {
     this.emit({ type: "synced", project: row.name, open: synced.open, added, closed: synced.closed, reconciled, retriaged });
   }
 
-  /** Read again what the project's queued issues wait on, so one whose blocker is done starts. */
-  private refreshQueue(project: Opened): void {
+  /** Read again how the issues are linked: sub-issues, and what the queue waits on, so one whose blocker is done starts. */
+  private refreshLinks(project: Opened): void {
     const { store, project: row } = project.ctx;
+    const unread = refreshHierarchy(store, row, () => this.port(project));
+    if (unread !== undefined && project.hierarchyError !== unread) this.emit({ type: "notice", project: row.name, message: unread });
+    project.hierarchyError = unread;
     project.held = undefined;
     // Not a failed sync: the issues are current, and each is asked about again before it starts.
     const reason = refreshQueueBlockers(store, row, () => this.port(project));

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import type { Gate, GateMode, RunState } from "@factory/shared";
 import { slugify } from "../git/worktrees.js";
 import type { Blocker } from "../github/dependencies.js";
+import type { SubIssue } from "../github/port.js";
 import type { Priority } from "../scheduler/priority.js";
 import { MIGRATIONS } from "./migrations.js";
 
@@ -398,6 +399,50 @@ export class Store {
     const issue = this.getIssue(projectId, number);
     if (!issue) throw new Error(`issue #${number} is not synced yet`);
     return issue;
+  }
+
+  /**
+   * Record the parent of an open issue, as GitHub just said (see refreshHierarchy): the only word on a
+   * closed parent, whose own list isn't read. One already known keeps its place in the list.
+   */
+  setParent(projectId: string, number: number, parent: number | undefined): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM sub_issues WHERE project_id = ? AND number = ? AND parent_number IS NOT ?").run(projectId, number, parent ?? null);
+      if (parent === undefined) return;
+      this.db
+        .prepare(
+          `INSERT INTO sub_issues (project_id, number, parent_number, position, state)
+           VALUES (@projectId, @number, @parent, (SELECT COALESCE(MAX(position), -1) + 1 FROM sub_issues WHERE project_id = @projectId AND parent_number = @parent), 'open')
+           ON CONFLICT (project_id, number) DO UPDATE SET state = 'open'`,
+        )
+        .run({ projectId, number, parent });
+    });
+  }
+
+  /** Replace an issue's sub-issues, as GitHub just listed them (see refreshHierarchy). One moved here leaves its old parent. */
+  setSubIssues(projectId: string, parent: number, subIssues: SubIssue[]): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM sub_issues WHERE project_id = ? AND parent_number = ?").run(projectId, parent);
+      const insert = this.db.prepare("INSERT OR REPLACE INTO sub_issues (project_id, number, parent_number, position, state) VALUES (?, ?, ?, ?, ?)");
+      for (const [position, sub] of subIssues.entries()) insert.run(projectId, sub.number, parent, position, sub.state);
+    });
+  }
+
+  /** An issue's sub-issues in GitHub's order. Closed when either says so: a merge or a sync may have closed it only in one yet. */
+  subIssuesOf(projectId: string, number: number): SubIssue[] {
+    return this.db
+      .prepare(
+        `SELECT s.number, CASE WHEN i.state = 'closed' THEN 'closed' ELSE s.state END AS state FROM sub_issues s
+         LEFT JOIN issues i ON i.project_id = s.project_id AND i.number = s.number
+         WHERE s.project_id = ? AND s.parent_number = ? ORDER BY s.position`,
+      )
+      .all(projectId, number) as SubIssue[];
+  }
+
+  /** The issue this one is a sub-issue of. */
+  parentOf(projectId: string, number: number): number | undefined {
+    const row = this.db.prepare("SELECT parent_number FROM sub_issues WHERE project_id = ? AND number = ?").get(projectId, number) as { parent_number: number } | undefined;
+    return row?.parent_number;
   }
 
   /** Record what an issue waits on, as GitHub just said (see refreshBlockers). */

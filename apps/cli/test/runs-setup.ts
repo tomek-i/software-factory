@@ -74,6 +74,7 @@ export const github: GithubPort = {
   },
   pullRequestState: (number) => prStates.get(number) ?? { number, state: "open", draft: true, head: "" },
   blockedBy: () => new Map(),
+  hierarchy: () => new Map(),
   completion: () => new Map(),
   issueState: (number) => issueStates.get(number) ?? { number, state: "open", closedBy: [] },
   closePullRequest: (number, comment) => {

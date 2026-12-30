@@ -200,4 +200,17 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE issues ADD COLUMN priority INTEGER;
   ALTER TABLE issues ADD COLUMN blockers TEXT NOT NULL DEFAULT '[]';
   `,
+  // GitHub's sub-issues, by parent, as of the last sync. Closed ones too, which `issues` need not
+  // have. An issue has at most one parent.
+  `
+  CREATE TABLE sub_issues (
+    project_id     TEXT NOT NULL REFERENCES projects(id),
+    number         INTEGER NOT NULL,
+    parent_number  INTEGER NOT NULL,
+    position       INTEGER NOT NULL,
+    state          TEXT NOT NULL,
+    PRIMARY KEY (project_id, number)
+  );
+  CREATE INDEX sub_issues_parent ON sub_issues(project_id, parent_number, position);
+  `,
 ];

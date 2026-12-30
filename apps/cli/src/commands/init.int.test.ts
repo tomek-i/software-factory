@@ -16,6 +16,8 @@ function repo(remote = false): string {
 function fakeGh(listFails = false): CommandRunner {
   return (cmd, args, opts) => {
     if (cmd !== "gh") return runCommand(cmd, args, opts);
+    // Issues without links to others.
+    if (args[1] === "graphql") return { code: 0, stdout: JSON.stringify({ data: { repository: Object.fromEntries([...args.join(" ").matchAll(/n\d+(?=:issue)/g)].map(([n]) => [n, { blockedBy: { totalCount: 0, nodes: [] }, subIssues: { totalCount: 0, nodes: [] } }])) } }), stderr: "" };
     if (args[0] === "api") return { code: 0, stdout: "alice", stderr: "" };
     if (args[1] === "list") {
       if (listFails) return { code: 1, stdout: "", stderr: "gh: not logged in" };

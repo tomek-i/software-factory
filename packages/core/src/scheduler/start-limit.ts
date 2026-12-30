@@ -1,5 +1,6 @@
 import { isTerminal } from "@factory/shared";
 import { openBlockers, refreshBlockers } from "../github/dependencies.js";
+import { refreshHierarchy } from "../github/hierarchy.js";
 import type { GithubPort } from "../github/port.js";
 import type { Issue, Project, Store } from "../store/store.js";
 import { byStartOrder } from "./priority.js";
@@ -60,6 +61,11 @@ export function readyToStart(store: Store, projectId: string): Issue[] {
 export function heldStartLimit(store: Store, projectId: string, max: number, now: number): StartLimit | undefined {
   const limit = startLimit(store, projectId, max, now);
   return atStartLimit(limit) && readyToStart(store, projectId).length > 0 ? limit : undefined;
+}
+
+/** What to read about the issues after a sync: parents and sub-issues, and what the queue waits on. What could not be read, for a warning. */
+export function refreshIssueLinks(store: Store, project: Project, github: () => GithubPort): string | undefined {
+  return [refreshHierarchy(store, project, github), refreshQueueBlockers(store, project, github)].filter(Boolean).join("; ") || undefined;
 }
 
 /** refreshBlockers for every issue still waiting to start, after a sync: what could not be read, for a warning. */

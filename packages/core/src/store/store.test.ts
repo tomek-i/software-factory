@@ -215,6 +215,27 @@ describe("Store label colors", () => {
   });
 });
 
+describe("Store sub-issues", () => {
+  it("adds the table to an existing database", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "factory-db-")), "factory.db");
+    const store = new Store(path);
+    const project = store.upsertProject({ name: "a", repo_path: "/a" });
+    store.close();
+    // Undo the migration, as if this database was made before it.
+    const version = MIGRATIONS.findIndex((sql) => sql.includes("CREATE TABLE sub_issues")) + 1;
+    const db = new Database(path);
+    db.exec("DROP TABLE sub_issues");
+    db.prepare("DELETE FROM schema_migrations WHERE version = ?").run(version);
+    db.close();
+
+    const reopened = new Store(path);
+    expect(reopened.subIssuesOf(project.id, 1)).toEqual([]);
+    reopened.setSubIssues(project.id, 1, [{ number: 2, state: "open" }]);
+    expect(reopened.parentOf(project.id, 2)).toBe(1);
+    reopened.close();
+  });
+});
+
 describe("Store issue drafts", () => {
   it("records what was created from a draft, what was linked, and when it is finished", () => {
     const { store, project } = setup();

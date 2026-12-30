@@ -62,6 +62,38 @@ describe("ghPort", () => {
     expect(() => ghPort(project, fakeGh("{}").run).blockedBy([1])).toThrow(GithubError);
   });
 
+  it("reads parents and sub-issues in GitHub's order, without other repositories' ones", () => {
+    // GitHub's own name for the repository, which was renamed since `o/r` was stored.
+    const repository = { nameWithOwner: "o/renamed" };
+    const node = (number: number, state: string, nameWithOwner = "o/renamed") => ({ number, state, repository: { nameWithOwner } });
+    const none = { totalCount: 0, nodes: [] };
+    const answer = {
+      n1: { repository, parent: null, subIssues: { totalCount: 3, nodes: [node(5, "OPEN"), node(6, "OPEN", "o/api"), node(2, "CLOSED")] } },
+      n5: { repository, parent: node(1, "OPEN"), subIssues: none },
+      n7: { repository, parent: node(3, "OPEN", "o/api"), subIssues: none },
+    };
+    const { calls, run } = fakeGh(JSON.stringify({ data: { repository: answer } }));
+    expect(ghPort(project, run).hierarchy([1, 5, 7])).toEqual(
+      new Map([
+        [1, { subIssues: [{ number: 5, state: "open" }, { number: 2, state: "closed" }] }],
+        [5, { parent: 1, subIssues: [] }],
+        [7, { subIssues: [] }],
+      ]),
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  it("finds no sub-issues on a GitHub without them, says when some are hidden, and throws on any other failure", () => {
+    const failed = (message: string): CommandRunner => () => ({ code: 1, stdout: JSON.stringify({ data: null, errors: [{ message }] }), stderr: message });
+    expect(ghPort(project, failed("Field 'subIssues' doesn't exist on type 'Issue'")).hierarchy([1])).toEqual(new Map());
+    expect(() => ghPort(project, failed("API rate limit exceeded")).hierarchy([1])).toThrow(/rate limit/);
+    const answer = (subIssues?: object) => ghPort(project, fakeGh(JSON.stringify({ data: { repository: { n1: { subIssues } } } })).run).hierarchy([1]).get(1);
+    expect(answer({ totalCount: 2, nodes: [{ number: 5, state: "OPEN" }] })).toBe("unreadable");
+    expect(answer({ totalCount: 1, nodes: [null] })).toBe("unreadable");
+    expect(() => answer()).toThrow(GithubError);
+    expect(() => answer({ totalCount: 1, nodes: [{ number: 5, state: "ODD" }] })).toThrow(GithubError);
+  });
+
   it("tells whether issues and PRs are open, done or dropped, leaving out a number that doesn't exist", () => {
     const repository = { n1: { state: "OPEN", stateReason: null }, n2: { pr: "MERGED" }, n3: { pr: "CLOSED" }, n4: { pr: "OPEN" }, n9: null };
     // As gh answers: exit 1 for the missing number, with the rest of the answer there.
