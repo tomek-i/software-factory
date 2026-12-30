@@ -42,9 +42,16 @@ export function atStartLimit(limit: StartLimit): boolean {
 
 /**
  * Queued open issues waiting for a new run, in the order the scheduler starts them. An issue whose
- * run is going on, or that already had its run since it was queued, isn't waiting to start.
+ * run is going on, or that already had its run since it was queued, isn't waiting to start; an epic
+ * never does.
  */
 export function waitingToStart(store: Store, projectId: string): Issue[] {
+  const epics = store.epics(projectId);
+  return queuedWithoutRun(store, projectId).filter((i) => !epics.has(i.number));
+}
+
+/** As waitingToStart, with those that turned out to be epics after they were queued. */
+export function queuedWithoutRun(store: Store, projectId: string): Issue[] {
   const runs = store.listRuns({ project_id: projectId });
   return store
     .listIssues({ project_id: projectId, state: "open", queued: true })

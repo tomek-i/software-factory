@@ -7,6 +7,7 @@ import {
   driveIssue,
   emptySummary,
   ensureQueued,
+  epicStart,
   FactoryEvents,
   findRun,
   heldStartLimit,
@@ -27,7 +28,7 @@ import {
   type DroppedMedia,
   type FactoryEvent,
   type GithubPort,
-  type Issue,
+  type QueuedIssue,
   type Run,
   type ServiceContext,
   type Store,
@@ -36,9 +37,9 @@ import {
 import { isTerminal, type Gate, type RunState } from "@factory/shared";
 import { CliError, withProject, withProjectAsync } from "../context.js";
 import { plain, type Style } from "../style.js";
-import { UNTRUSTED_NOTE } from "./issues.js";
+import { queuedLines } from "./issues.js";
 import { lessonsNote } from "./lessons.js";
-import { queueLine } from "./queue-notes.js";
+import { epicLine, queueLine } from "./queue-notes.js";
 import { startLimitLine } from "./start-limit.js";
 
 export interface RunDeps {
@@ -124,21 +125,18 @@ export function describeOutcome(outcome: DriveOutcome, run: Run, issue: number, 
 
 /**
  * Make sure the issue is synced and queued (see ensureQueued in core): typing `factory run <n>` is
- * itself the local decision to work on it. Says so when it queued the issue just now.
+ * itself the local decision to work on it. Says so when it queued something just now.
  */
-function queueForRun(ctx: ServiceContext, number: number, deps: RunDeps): Issue {
-  const print = deps.print ?? console.log;
-  const { issue, queued, trusted } = ensureQueued(ctx, number, deps.run);
-  if (queued) {
-    print(`Queued #${number} ${issue.title}`);
-    if (!trusted) print(UNTRUSTED_NOTE);
-  }
-  return issue;
+function queueForRun(ctx: ServiceContext, number: number, deps: RunDeps): QueuedIssue {
+  const result = ensureQueued(ctx, number, deps);
+  if (result.queued || result.epic?.queued.length) for (const line of queuedLines(result, ctx.config, plain).split("\n")) (deps.print ?? console.log)(line);
+  return result;
 }
 
 /**
  * `factory run <issue...>`: sync and queue each issue if needed, then start (or continue) its run
- * and drive it until it needs someone. Several issues run at once, up to `concurrency.max_runs`.
+ * and drive it until it needs someone. Several issues run at once, up to `concurrency.max_runs`; an
+ * epic stands for its sub-issues that nothing holds back.
  */
 export async function runRun(cwd: string, values: string[], options: { unsafe?: boolean }, deps: RunDeps = {}): Promise<string> {
   // Validate every argument before anything is queued or started.
@@ -148,7 +146,8 @@ export async function runRun(cwd: string, values: string[], options: { unsafe?: 
     async (ctx) => {
       for (const line of reportLines(reconcileAndSweep(ctx.store, ctx.project, ctx.config, deps))) (deps.print ?? console.log)(line);
       if (numbers.length === 1) {
-        queueForRun(ctx, numbers[0]!, deps);
+        const queued = queueForRun(ctx, numbers[0]!, deps);
+        if (queued.epic) return runMany(ctx, numbers, options, deps, queued);
         // Typing `factory run` is the word to continue a paused run.
         return (await driveAndReport(ctx, numbers[0]!, { ...options, unpause: true }, deps)).message;
       }
@@ -158,8 +157,11 @@ export async function runRun(cwd: string, values: string[], options: { unsafe?: 
   );
 }
 
-/** Drive several issues concurrently; every line, live or final, is prefixed with its issue. */
-async function runMany(ctx: ServiceContext, numbers: number[], options: { unsafe?: boolean }, deps: RunDeps): Promise<string> {
+/**
+ * Drive several issues concurrently; every line, live or final, is prefixed with its issue. `queued`
+ * is what queueing the only number did, when that was done already.
+ */
+async function runMany(ctx: ServiceContext, numbers: number[], options: { unsafe?: boolean }, deps: RunDeps, queued?: QueuedIssue): Promise<string> {
   const print = deps.print ?? console.log;
   const style = deps.style ?? plain;
   const prefix = (n: number) => (text: string) =>
@@ -169,13 +171,25 @@ async function runMany(ctx: ServiceContext, numbers: number[], options: { unsafe
       .join("\n");
   const depsFor = (n: number): RunDeps => ({ ...deps, print: (line) => print(prefix(n)(line)) });
 
-  const ready: number[] = [];
+  const ready = new Set<number>();
   const results = new Map<number, string>();
   let failed = false;
   for (const n of numbers) {
     try {
-      queueForRun(ctx, n, depsFor(n));
-      ready.push(n);
+      const { epic } = queued ?? queueForRun(ctx, n, depsFor(n));
+      if (!epic) {
+        ready.add(n);
+        results.delete(n);
+        continue;
+      }
+      const start = epicStart(ctx, epic.issues, deps);
+      for (const { number } of start.ready) ready.add(number);
+      for (const { issue, reason } of start.waiting) {
+        // One asked for by its own number runs whatever it waits on, as `factory run` always does.
+        if (!ready.has(issue.number)) results.set(issue.number, prefix(issue.number)(`Not started: ${reason}`));
+      }
+      if (start.ready.length === 0) results.set(n, prefix(n)("None of its sub-issues can start now."));
+      else if (start.waiting.length) results.set(n, prefix(n)(`Run \`factory run ${n}\` again for the sub-issues that wait, or let \`factory work\` start them.`));
     } catch (err) {
       results.set(n, prefix(n)(`Skipped: ${(err as Error).message}`));
       failed = true;
@@ -204,9 +218,10 @@ async function runMany(ctx: ServiceContext, numbers: number[], options: { unsafe
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, ready.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(limit, ready.size) }, worker));
 
-  const summary = numbers.map((n) => results.get(n)!).join("\n");
+  // In the order asked for, then an epic's sub-issues.
+  const summary = [...new Set([...numbers, ...results.keys()])].flatMap((n) => results.get(n) ?? []).join("\n");
   // A non-zero exit when an issue could not run, with every issue's outcome still reported.
   if (failed) throw new CliError(`not every issue ran:\n${summary}`);
   return summary;
@@ -316,7 +331,7 @@ export function runStatus(cwd: string, options: { all?: boolean } = {}, deps: Pi
       const lessons = lessonsNote(store, project);
       // Said here because a queue held by the start limit otherwise looks like a factory that stopped.
       const held = heldStartLimit(store, project.id, config.github.max_starts_per_day, Date.now());
-      const footer = [queueLine(store, project.id), held && startLimitLine(held), lessons].filter(Boolean).map((note) => `\n\n${style.attention(note!)}`).join("");
+      const footer = [queueLine(store, project.id), epicLine(store, project.id), held && startLimitLine(held), lessons].filter(Boolean).map((note) => `\n\n${style.attention(note!)}`).join("");
       const runs = store.listRuns({ project_id: project.id }).filter((r) => options.all || !isTerminal(r.state));
       if (runs.length === 0) return notes + (options.all ? "No runs yet." : `No active runs. ${style.hint("`factory status --all` shows finished ones.")}`) + footer;
       const header = ["RUN", "ISSUE", "STATE", "ROUND", "COST", "WAITING"];

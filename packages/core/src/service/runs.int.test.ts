@@ -90,7 +90,7 @@ describe("ensureQueued", () => {
     const { ctx } = context();
     expect(ensureQueued(ctx, 12)).toMatchObject({ issue: { number: 12 }, queued: false, trusted: true });
 
-    const fetched = ensureQueued(ctx, 13, fakeGh({ number: 13, state: "OPEN", author: "bob" }));
+    const fetched = ensureQueued(ctx, 13, { run: fakeGh({ number: 13, state: "OPEN", author: "bob" }) });
 
     expect(fetched).toMatchObject({ issue: { number: 13, title: "Issue 13" }, queued: true, trusted: false });
     expect(ctx.store.getIssue(ctx.project.id, 13)!.queued_at).not.toBeNull();
@@ -102,9 +102,9 @@ describe("ensureQueued", () => {
     ctx.store.db
       .prepare("UPDATE issues SET title = '', author = '', synced_at = ?, created_by_factory = ? WHERE project_id = ? AND number = 12")
       .run(NEVER_SYNCED, FACTORY_CLAIM_PENDING, ctx.project.id);
-    expect(() => ensureQueued(ctx, 12, fakeGh())).toThrow(/^Could not fetch issue #12: /);
+    expect(() => ensureQueued(ctx, 12, { run: fakeGh() })).toThrow(/^Could not fetch issue #12: /);
 
-    const fetched = ensureQueued(ctx, 12, fakeGh({ number: 12, state: "OPEN", author: "bob" }, "factory-bot"));
+    const fetched = ensureQueued(ctx, 12, { run: fakeGh({ number: 12, state: "OPEN", author: "bob" }, "factory-bot") });
     // bob opened it, not the factory's login, and bob is not trusted: the file's claim is dropped.
     expect(fetched).toMatchObject({ issue: { number: 12, title: "Issue 12", author: "bob", created_by_factory: false }, queued: false, trusted: false });
     expect(ctx.store.pendingFactoryClaims(ctx.project.id, [12])).toEqual([]);
@@ -112,9 +112,9 @@ describe("ensureQueued", () => {
 
   it("refuses a closed issue and one that cannot be fetched, without queueing either", () => {
     const { ctx } = context();
-    expect(() => ensureQueued(ctx, 14, fakeGh({ number: 14, state: "CLOSED", author: "alice" }))).toThrow(new ServiceError("Issue #14 is closed."));
+    expect(() => ensureQueued(ctx, 14, { run: fakeGh({ number: 14, state: "CLOSED", author: "alice" }) })).toThrow(new ServiceError("Issue #14 is closed."));
     expect(ctx.store.getIssue(ctx.project.id, 14)!.queued_at).toBeNull();
-    expect(() => ensureQueued(ctx, 15, fakeGh())).toThrow(/^Could not fetch issue #15: /);
+    expect(() => ensureQueued(ctx, 15, { run: fakeGh() })).toThrow(/^Could not fetch issue #15: /);
     expect(ctx.store.getIssue(ctx.project.id, 15)).toBeUndefined();
   });
 });

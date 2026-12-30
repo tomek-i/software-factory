@@ -57,6 +57,9 @@ export const snapshotIssueSchema = z.object({
   synced_at: timestamp,
   queued_at: timestamp.nullable(),
   queue_seq: int.nullable(),
+  /** An epic queued to have its sub-issues built, and the epic that queued this one. Not in files from older factories. */
+  tracked_at: timestamp.nullable().default(null),
+  queued_by: int.positive().nullable().default(null),
   /** Set by hand (0 to 3). Files from older factories have none. */
   priority: int.min(0).max(3).nullable().default(null),
   created_by_factory: z.boolean(),

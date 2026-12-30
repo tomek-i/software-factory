@@ -77,7 +77,7 @@ export function exportSnapshot(store: Store, project: Project, options: { now?: 
       issues: (
         db
           .prepare(
-            `SELECT number, title, body, state, author, labels, label_colors, url, gh_updated_at, synced_at, queued_at, queue_seq, priority, created_by_factory
+            `SELECT number, title, body, state, author, labels, label_colors, url, gh_updated_at, synced_at, queued_at, queue_seq, tracked_at, queued_by, priority, created_by_factory
              FROM issues WHERE project_id = ? ORDER BY number`,
           )
           .all(project.id) as (Omit<SnapshotIssue, "labels" | "label_colors" | "created_by_factory"> & {
@@ -332,10 +332,10 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
   const nextSeq = () =>
     (db.prepare("SELECT COALESCE(MAX(queue_seq), 0) + 1 AS seq FROM issues WHERE project_id = ?").get(project.id) as { seq: number }).seq;
   const insert = db.prepare(
-    `INSERT INTO issues (project_id, number, title, body, state, author, labels, url, gh_updated_at, synced_at, queued_at, queue_seq, priority, created_by_factory)
-     VALUES (@project_id, @number, @title, @body, @state, @author, @labels, @url, @gh_updated_at, @synced_at, @queued_at, @queue_seq, @priority, @created_by_factory)`,
+    `INSERT INTO issues (project_id, number, title, body, state, author, labels, url, gh_updated_at, synced_at, queued_at, queue_seq, tracked_at, queued_by, priority, created_by_factory)
+     VALUES (@project_id, @number, @title, @body, @state, @author, @labels, @url, @gh_updated_at, @synced_at, @queued_at, @queue_seq, @tracked_at, @queued_by, @priority, @created_by_factory)`,
   );
-  const queue = db.prepare("UPDATE issues SET queued_at = ?, queue_seq = ? WHERE project_id = ? AND number = ?");
+  const queue = db.prepare("UPDATE issues SET queued_at = ?, queue_seq = ?, queued_by = ? WHERE project_id = ? AND number = ?");
   const claimFactory = db.prepare("UPDATE issues SET created_by_factory = ? WHERE project_id = ? AND number = ? AND created_by_factory = 0");
   // In the snapshot's queue order, so the fresh queue_seq numbers keep the snapshot's ties in order.
   const ordered = [...issues].sort(
@@ -343,10 +343,11 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
   );
   for (const issue of ordered) {
     const queuedThere = issue.state === "open" && issue.queued_at !== null;
+    const trackedThere = issue.state === "open" && issue.tracked_at !== null;
     const local = store.getIssue(project.id, issue.number);
     if (!local) {
       // Only what would otherwise be lost: other issues come with the next sync anyway.
-      if (!queuedThere && !issue.created_by_factory) continue;
+      if (!queuedThere && !trackedThere && !issue.created_by_factory) continue;
       insert.run({
         project_id: project.id,
         number: issue.number,
@@ -361,6 +362,8 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
         synced_at: NEVER_SYNCED,
         queued_at: queuedThere ? issue.queued_at : null,
         queue_seq: queuedThere ? nextSeq() : null,
+        tracked_at: trackedThere ? issue.tracked_at : null,
+        queued_by: queuedThere || trackedThere ? issue.queued_by : null,
         priority: issue.priority,
         created_by_factory: issue.created_by_factory ? FACTORY_CLAIM_PENDING : 0,
       });
@@ -376,7 +379,12 @@ function mergeIssues(store: Store, project: Project, issues: SnapshotIssue[], re
       report.issues.prioritised.push(issue.number);
     }
     if (queuedThere && local.state === "open" && (local.queued_at === null || time(issue.queued_at) > time(local.queued_at))) {
-      queue.run(issue.queued_at, nextSeq(), project.id, issue.number);
+      // Queued by hand here stays so, whatever queued it there.
+      queue.run(issue.queued_at, nextSeq(), local.queued_at === null ? issue.queued_by : local.queued_by, project.id, issue.number);
+      report.issues.queued.push(issue.number);
+    } else if (trackedThere && local.state === "open" && local.tracked_at === null && local.queued_at === null) {
+      store.setTracked(project.id, issue.number, true);
+      store.setQueuedBy(project.id, issue.number, issue.queued_by);
       report.issues.queued.push(issue.number);
     }
   }

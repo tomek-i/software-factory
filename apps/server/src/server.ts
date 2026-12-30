@@ -14,6 +14,7 @@ import {
   continuation,
   dismissAlert,
   ensureQueued,
+  epicNote,
   ghPort,
   GithubError,
   heldStartLimit,
@@ -38,6 +39,8 @@ import {
   waitingToStart,
   readyToStart,
   refreshIssueLinks,
+  setIssuePriority,
+  unqueueIssue,
   blockersText,
   openBlockers,
   labelPriority,
@@ -386,6 +389,7 @@ export function createServer(options: ServerOptions): FastifyInstance {
       const latest = runs.find((r) => r.issue_number === issue.number);
       const position = queue.indexOf(issue.number);
       const waitingOn = waiting.has(issue.number) ? blockersText(openBlockers(store, project.id, issue)) : undefined;
+      const epic = epicNote(store, issue);
       return {
         number: issue.number,
         title: issue.title,
@@ -393,13 +397,14 @@ export function createServer(options: ServerOptions): FastifyInstance {
         url: issue.url,
         // Own properties only: a label named "constructor" has no color of its own.
         labels: issue.labels.map((name) => ({ name, color: Object.hasOwn(issue.label_colors, name) ? issue.label_colors[name]! : null })),
-        queued: issue.queued_at !== null,
+        queued: issue.queued_at !== null || issue.tracked_at !== null,
         position: position === -1 ? null : position + 1,
         priority: priorityOf(issue) ?? null,
         // What it goes back to once a priority set by hand is taken off.
         labelPriority: labelPriority(issue.labels) ?? null,
         priorityByHand: issue.priority !== null,
         ...(waitingOn ? { waitingOn } : {}),
+        ...(epic ? { epic } : {}),
         trusted: isTrustedIssue(config, issue),
         run: latest ? { id: latest.id, state: latest.state, waitingGate: latest.waiting_gate } : null,
       };
@@ -422,27 +427,29 @@ export function createServer(options: ServerOptions): FastifyInstance {
 
   app.post<{ Params: { key: string; n: string } }>("/api/projects/:key/issues/:n/queue", async (req) => {
     const ctx = projects.byKey(req.params.key);
-    const queued = ensureQueued(ctx, issueNumber(req.params.n), options.run);
+    const queued = ensureQueued(ctx, issueNumber(req.params.n), { run: options.run, github: options.github?.(ctx.project) });
     changed(req.params.key);
     return { number: queued.issue.number, queued: true, trusted: queued.trusted };
   });
 
   app.post<{ Params: { key: string; n: string } }>("/api/projects/:key/issues/:n/unqueue", async (req) => {
-    const { store, project } = projects.byKey(req.params.key);
+    const ctx = projects.byKey(req.params.key);
+    const { store, project } = ctx;
     const n = issueNumber(req.params.n);
     if (!store.getIssue(project.id, n)) throw new NotFoundError(`No issue #${n} in ${project.name}.`);
-    store.setQueued(project.id, n, false);
+    unqueueIssue(ctx, n);
     changed(req.params.key);
     return { number: n, queued: false };
   });
 
   app.post<{ Params: { key: string; n: string }; Body: unknown }>("/api/projects/:key/issues/:n/priority", async (req) => {
-    const { store, project } = projects.byKey(req.params.key);
+    const ctx = projects.byKey(req.params.key);
+    const { store, project } = ctx;
     const n = issueNumber(req.params.n);
     const priority = (req.body as { priority?: unknown } | null)?.priority;
     if (priority !== null && ![0, 1, 2, 3].includes(priority as number)) throw new BadRequest("priority must be 0 to 3, or null to go by the issue's labels.");
     if (!store.getIssue(project.id, n)) throw new NotFoundError(`No issue #${n} in ${project.name}.`);
-    store.setPriority(project.id, n, priority as Priority | null);
+    setIssuePriority(ctx, n, priority as Priority | null);
     changed(req.params.key);
     return { number: n, priority };
   });

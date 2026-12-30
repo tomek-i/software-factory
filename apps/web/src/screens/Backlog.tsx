@@ -133,6 +133,7 @@ export function BacklogTable({ project, issues, label }: { project: string; issu
               <TableCell>
                 <div className="flex items-center justify-end gap-2">
                   {issue.waitingOn && <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300">{issue.waitingOn}</Badge>}
+                  {issue.epic && <Badge className="bg-muted text-muted-foreground">{issue.epic}</Badge>}
                   {issue.position !== null && (
                     <span className="font-mono text-xs text-muted-foreground" title="Place in the queue">
                       Q{issue.position}

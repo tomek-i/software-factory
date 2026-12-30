@@ -1,4 +1,4 @@
-import { byStartOrder, fetchIssue, ghPort, heldStartLimit, parsePriority, reconcileAndSweep, refreshIssueLinks, reportLines, syncIssues, type Priority, type CommandRunner, type GithubPort, type Issue } from "@factory/core";
+import { byStartOrder, ensureQueued, ghPort, heldStartLimit, parsePriority, reconcileAndSweep, refreshIssueLinks, reportLines, setIssuePriority, syncIssues, unqueueIssue, type Priority, type CommandRunner, type GithubPort, type Issue, type QueuedIssue } from "@factory/core";
 import { isTrustedIssue, type FactoryConfig } from "@factory/shared";
 import { CliError, withProject } from "../context.js";
 import { plain, type Style } from "../style.js";
@@ -85,22 +85,43 @@ function priorityOption(value: string): Priority | null {
   return priority;
 }
 
-export function runQueue(cwd: string, values: string[], queued: boolean, run?: CommandRunner, style: Style = plain, options: { priority?: string } = {}): string {
+const numberList = (numbers: number[], style: Style) => numbers.map((n) => style.detail(`#${n}`)).join(", ");
+
+/** What `factory queue` and `factory run` say about an issue they queued, or an epic whose sub-issues they did. */
+export function queuedLines({ issue, epic }: QueuedIssue, config: FactoryConfig, style: Style, as = ""): string {
+  const number = style.detail(`#${issue.number}`);
+  if (!epic) {
+    const line = `Queued ${number}${as} ${issue.title}`;
+    return isTrustedIssue(config, issue) ? line : `${line}\n${style.attention(UNTRUSTED_NOTE)}`;
+  }
+  const already = epic.issues.map((i) => i.number).filter((n) => !epic.queued.includes(n));
+  const untrusted = epic.issues.filter((i) => epic.queued.includes(i.number) && !isTrustedIssue(config, i)).map((i) => i.number);
+  return [
+    `Tracking epic ${number}${as} ${issue.title}`,
+    epic.queued.length ? `  queued its sub-issues ${numberList(epic.queued, style)}` : "",
+    already.length ? `  queued or running before: ${numberList(already, style)}` : "",
+    untrusted.length ? `${style.attention(`  author not in trust.authors, so triage will wait for your approval: `)}${numberList(untrusted, style)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function runQueue(cwd: string, values: string[], queued: boolean, run?: CommandRunner, style: Style = plain, options: { priority?: string } = {}, github?: GithubPort): string {
   const numbers = parseNumbers(values);
   const priority = options.priority === undefined ? undefined : priorityOption(options.priority);
   return withProject(
     cwd,
-    ({ store, project, config }) =>
+    (ctx) =>
       numbers
         .map((n) => {
           try {
-            // Queueing an issue that was never synced fetches just that issue.
-            if (queued && !store.getIssue(project.id, n)) fetchIssue(store, project, n, run);
-            const issue = store.setQueued(project.id, n, queued);
-            if (priority !== undefined) store.setPriority(project.id, n, priority);
-            const as = priority === undefined ? "" : priority === null ? " with its labels' priority" : ` as p${priority}`;
-            const line = `${queued ? "Queued" : "Unqueued"} ${style.detail(`#${n}`)}${as} ${issue.title}`;
-            return queued && !isTrustedIssue(config, issue) ? `${line}\n${style.attention(UNTRUSTED_NOTE)}` : line;
+            if (!queued) {
+              const { issue, subIssues } = unqueueIssue(ctx, n);
+              return `Unqueued ${style.detail(`#${n}`)} ${issue.title}${subIssues.length ? `, with ${numberList(subIssues, style)}` : ""}`;
+            }
+            const result = ensureQueued(ctx, n, { run, github });
+            if (priority !== undefined) setIssuePriority(ctx, n, priority);
+            return queuedLines(result, ctx.config, style, priority === undefined ? "" : priority === null ? " with its labels' priority" : ` as p${priority}`);
           } catch (err) {
             return style.warning(`Skipped #${n}: ${(err as Error).message}`);
           }

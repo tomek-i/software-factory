@@ -146,6 +146,10 @@ export interface Issue {
   synced_at: string;
   queued_at: string | null;
   queue_seq: number | null;
+  /** An epic queued to have its sub-issues built (see queueEpic); it is never run itself. */
+  tracked_at: string | null;
+  /** The epic that queued or tracked this issue; null when a human asked for it. */
+  queued_by: number | null;
   /** Set by hand, 0 (first) to 3; null leaves it to the labels (see priorityOf). */
   priority: Priority | null;
   /** What it waited on when GitHub was last asked (`refreshBlockers`); read only for queued issues. */
@@ -186,7 +190,7 @@ export interface StoredLesson {
 }
 
 /** An issue as fetched from GitHub, before local bookkeeping is added. */
-export type IssueInput = Omit<Issue, "project_id" | "synced_at" | "queued_at" | "queue_seq" | "priority" | "blockers" | "created_by_factory">;
+export type IssueInput = Omit<Issue, "project_id" | "synced_at" | "queued_at" | "queue_seq" | "tracked_at" | "queued_by" | "priority" | "blockers" | "created_by_factory">;
 
 type RunRow = Omit<Run, "unsafe"> & { unsafe: number };
 type IssueRow = Omit<Issue, "labels" | "label_colors" | "blockers" | "created_by_factory"> & {
@@ -320,7 +324,9 @@ export class Store {
            labels = excluded.labels, label_colors = excluded.label_colors, url = excluded.url, gh_updated_at = excluded.gh_updated_at,
            synced_at = excluded.synced_at,
            queued_at = CASE WHEN excluded.state = 'closed' THEN NULL ELSE issues.queued_at END,
-           queue_seq = CASE WHEN excluded.state = 'closed' THEN NULL ELSE issues.queue_seq END`,
+           queue_seq = CASE WHEN excluded.state = 'closed' THEN NULL ELSE issues.queue_seq END,
+           tracked_at = CASE WHEN excluded.state = 'closed' THEN NULL ELSE issues.tracked_at END,
+           queued_by = CASE WHEN excluded.state = 'closed' THEN NULL ELSE issues.queued_by END`,
       )
       .run({ ...issue, project_id: projectId, labels: JSON.stringify(issue.labels), label_colors: JSON.stringify(issue.label_colors), synced_at: now() });
   }
@@ -347,7 +353,7 @@ export class Store {
   /** Mark one issue closed on GitHub, and take it off the queue. */
   closeIssue(projectId: string, number: number): void {
     this.db
-      .prepare("UPDATE issues SET state = 'closed', queued_at = NULL, queue_seq = NULL, synced_at = ? WHERE project_id = ? AND number = ?")
+      .prepare("UPDATE issues SET state = 'closed', queued_at = NULL, queue_seq = NULL, tracked_at = NULL, queued_by = NULL, synced_at = ? WHERE project_id = ? AND number = ?")
       .run(now(), projectId, number);
   }
 
@@ -391,6 +397,21 @@ export class Store {
         .run(projectId, number);
     }
     return this.getIssue(projectId, number)!;
+  }
+
+  /** Mark an epic as queued to have its sub-issues built, or take the mark off. */
+  setTracked(projectId: string, number: number, tracked: boolean): void {
+    this.db.prepare("UPDATE issues SET tracked_at = CASE WHEN ? THEN COALESCE(tracked_at, ?) END WHERE project_id = ? AND number = ?").run(tracked ? 1 : 0, now(), projectId, number);
+  }
+
+  /** Record which epic queued or tracks an issue; null for a human. */
+  setQueuedBy(projectId: string, number: number, epic: number | null): void {
+    this.db.prepare("UPDATE issues SET queued_by = ? WHERE project_id = ? AND number = ?").run(epic, projectId, number);
+  }
+
+  /** The issues an epic queued or tracks. */
+  issuesQueuedBy(projectId: string, epic: number): Issue[] {
+    return (this.db.prepare("SELECT * FROM issues WHERE project_id = ? AND queued_by = ? ORDER BY queue_seq, number").all(projectId, epic) as IssueRow[]).map(toIssue);
   }
 
   /** Set an issue's priority by hand, over its labels'; null leaves it to them again. */
@@ -437,6 +458,12 @@ export class Store {
          WHERE s.project_id = ? AND s.parent_number = ? ORDER BY s.position`,
       )
       .all(projectId, number) as SubIssue[];
+  }
+
+  /** Every issue with sub-issues. */
+  epics(projectId: string): Set<number> {
+    const rows = this.db.prepare("SELECT DISTINCT parent_number AS number FROM sub_issues WHERE project_id = ?").all(projectId) as { number: number }[];
+    return new Set(rows.map((r) => r.number));
   }
 
   /** The issue this one is a sub-issue of. */

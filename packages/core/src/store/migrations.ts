@@ -213,4 +213,10 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX sub_issues_parent ON sub_issues(project_id, parent_number, position);
   `,
+  // Queueing an epic queues its sub-issues instead: when it was, and on a sub-issue the epic that
+  // queued it (NULL when a human did), which unqueueing the epic goes by.
+  `
+  ALTER TABLE issues ADD COLUMN tracked_at TEXT;
+  ALTER TABLE issues ADD COLUMN queued_by INTEGER;
+  `,
 ];
