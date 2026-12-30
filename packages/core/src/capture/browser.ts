@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { APIResponse, Browser, BrowserContext, Page } from "playwright";
 import { CAPTURE_WIDTHS, MAX_STEP_WAIT_MS, type CapturePage, type WalkthroughStep } from "@factory/shared";
 import { findNarrate } from "./narrate.js";
 
@@ -110,11 +110,31 @@ function blockedByGuard(err: unknown): boolean {
 
 const NOT_SHOT = "the page led away from the app, so it was not shot";
 
-/** Whether a response redirects to another origin (a 3xx whose Location resolves elsewhere). */
-export function redirectsAway(status: number, location: string | undefined, requestUrl: string, origin: string): boolean {
+/** What the browser starts with and where it may pass through, from the project's `app` config. */
+export interface BrowseOptions {
+  /** A Playwright storage state file: the session `app.sign_in` saved. */
+  session?: string;
+  /** `app.allow_origins`: origins a page may be redirected through on its way back to the app. */
+  allowOrigins?: string[];
+}
+
+/** Whether `url` is on one of `patterns`: an origin, or one whose host starts with `*.` for any of its subdomains. */
+export function originListed(url: string, patterns: string[]): boolean {
+  if (originOf(url) === undefined) return false;
+  const { protocol, hostname, port } = new URL(url);
+  return patterns.some((pattern) => {
+    const wanted = new URL(pattern);
+    if (wanted.protocol !== protocol || wanted.port !== port) return false;
+    return wanted.hostname.startsWith("*.") ? hostname.endsWith(wanted.hostname.slice(1)) : hostname === wanted.hostname;
+  });
+}
+
+/** Whether a response redirects to an origin that is neither the app's nor listed (a 3xx whose Location resolves elsewhere). */
+export function redirectsAway(status: number, location: string | undefined, requestUrl: string, origin: string, allowOrigins: string[] = []): boolean {
   if (status < 300 || status > 399 || !location) return false;
   try {
-    return new URL(location, requestUrl).origin !== origin;
+    const target = new URL(location, requestUrl);
+    return target.origin !== origin && !originListed(target.href, allowOrigins);
   } catch {
     return true;
   }
@@ -123,25 +143,61 @@ export function redirectsAway(status: number, location: string | undefined, requ
 /**
  * Same-origin guard for a context: navigations of the top frame to another origin are aborted, so
  * neither a plan nor a link in the app takes the browser to another site, and a same-origin page
- * that redirects to another origin is cut off at the redirect. Other requests (fonts, CDNs) are
+ * that redirects to another origin is cut off at the redirect. Origins in `allowOrigins` may be
+ * passed through, for a login service that sends the browser back. Other requests (fonts, CDNs) are
  * left alone; the app needs them to render. Callers still check where the page ended up (leftApp),
- * since a redirect the browser makes on its own (a meta refresh, script) never passes through here.
+ * since a redirect the browser makes on its own (a meta refresh, script) never passes through here,
+ * and which way it went (watchTrip), since only the first request of a redirect chain does.
  */
-async function sameOriginOnly(context: BrowserContext, origin: string): Promise<void> {
+async function sameOriginOnly(context: BrowserContext, origin: string, allowOrigins: string[]): Promise<void> {
   await context.route("**/*", async (route) => {
     const request = route.request();
     if (!request.isNavigationRequest() || request.frame().parentFrame() !== null) return route.continue();
-    if (originOf(request.url()) !== origin) return route.abort("blockedbyclient");
+    if (originOf(request.url()) !== origin && !originListed(request.url(), allowOrigins)) return route.abort("blockedbyclient");
     // Fetched here without following redirects, so a Location to another site never reaches the browser.
-    const response = await route.fetch({ maxRedirects: 0 });
-    if (redirectsAway(response.status(), response.headers()["location"], request.url(), origin)) return route.abort("blockedbyclient");
+    let response: APIResponse;
+    try {
+      response = await route.fetch({ maxRedirects: 0 });
+    } catch {
+      // The app is gone (it crashed, or the capture was cancelled). Nothing awaits this handler, so an
+      // error thrown here would end the factory, and the page would wait for its answer until the timeout.
+      // The context may be closed by now too, which ends the request just as well.
+      return route.abort("failed").catch(() => undefined);
+    }
+    if (redirectsAway(response.status(), response.headers()["location"], request.url(), origin, allowOrigins)) return route.abort("blockedbyclient");
     return route.fulfill({ response });
   });
 }
 
-function watchSignals(page: Page, origin: string): string[] {
+/** Where a page went, as far as the guard can't see or stop it. */
+interface Trip {
+  /** It was sent through an origin that is neither the app's nor listed. */
+  strayed: boolean;
+  /** A page outside the app was on screen, if only for a moment, so a video may show it. */
+  shownOutside: boolean;
+  /** The listed origins it asked for anything. */
+  used: Set<string>;
+}
+
+function watchTrip(page: Page, origin: string, allowOrigins: string[]): Trip {
+  const trip: Trip = { strayed: false, shownOutside: false, used: new Set() };
+  page.on("request", (request) => {
+    const from = originOf(request.url());
+    if (from === undefined || from === origin) return;
+    // Every hop of a redirect chain is a request of its own here.
+    if (originListed(from, allowOrigins)) trip.used.add(from);
+    else if (request.isNavigationRequest() && request.frame().parentFrame() === null) trip.strayed = true;
+  });
+  page.on("framenavigated", (frame) => {
+    if (frame.parentFrame() === null && leftApp(frame.url(), origin)) trip.shownOutside = true;
+  });
+  return trip;
+}
+
+/** `hideQueries`: around a login a query can carry the session, and signals are published in the PR. */
+function watchSignals(page: Page, origin: string, hideQueries: boolean): string[] {
   const signals: string[] = [];
-  const add = (text: string) => signals.push(originFree(text, origin).slice(0, 500));
+  const add = (text: string) => signals.push(originFree(hideQueries ? text.replace(/(https?:\/\/[^\s?#]*)[?#][^\s)]*/g, "$1?...") : text, origin).slice(0, 500));
   // URLs already reported with their HTTP status; Chromium reports the same failure up to three times.
   const answered = new Set<string>();
   page.on("console", (msg) => {
@@ -166,25 +222,27 @@ function watchSignals(page: Page, origin: string): string[] {
  * Screenshot each page at every capture width, full page, as `<prefix>-<page>-<width>.png` in
  * `outDir`. A page that fails to load is recorded with its error; the others are still shot.
  */
-export async function shootPages(browser: Browser, baseUrl: string, pages: CapturePage[], outDir: string, prefix: "before" | "after"): Promise<Map<string, Shot[]>> {
+export async function shootPages(browser: Browser, baseUrl: string, pages: CapturePage[], outDir: string, prefix: "before" | "after", options: BrowseOptions = {}): Promise<Map<string, Shot[]>> {
   mkdirSync(outDir, { recursive: true });
+  const { session, allowOrigins = [] } = options;
   const origin = new URL(baseUrl).origin;
   const result = new Map<string, Shot[]>();
   for (const target of pages) {
     const shots: Shot[] = [];
     for (const width of CAPTURE_WIDTHS) {
-      const context = await browser.newContext({ viewport: { width, height: width >= 1000 ? 900 : 844 } });
+      const context = await browser.newContext({ viewport: { width, height: width >= 1000 ? 900 : 844 }, storageState: session });
       try {
-        await sameOriginOnly(context, origin);
+        await sameOriginOnly(context, origin, allowOrigins);
         const page = await context.newPage();
-        const signals = watchSignals(page, origin);
+        const signals = watchSignals(page, origin, session !== undefined || allowOrigins.length > 0);
+        const trip = watchTrip(page, origin, allowOrigins);
         const file = join(outDir, `${prefix}-${target.name}-${width}.png`);
         try {
           await page.goto(new URL(target.path, origin).href, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
           // Let client-side rendering and late requests settle; an app that never goes idle is shot anyway.
           await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
           // Never shoot (and publish) anything but the app itself.
-          if (leftApp(page.url(), origin)) {
+          if (leftApp(page.url(), origin) || trip.strayed) {
             shots.push({ width, signals, error: NOT_SHOT });
             continue;
           }
@@ -213,6 +271,8 @@ export interface Walkthrough {
   narrated?: string;
   /** Why there is no narrated video although the plan asked for one. For the report and the PR. */
   narrationProblem?: string;
+  /** The origins of `app.allow_origins` the pages asked for anything, for the narrated recording. */
+  usedOrigins?: string[];
   /** Why the walkthrough stopped early, e.g. `step 3 (click "Save"): timeout`. */
   problem?: string;
   signals: string[];
@@ -238,20 +298,23 @@ function describeStep(step: WalkthroughStep): string {
  * `walkthrough.webm`. Steps are interpreted here, one fixed action each; nothing from the plan is
  * ever evaluated as code. A failing step ends the walkthrough and is reported, never thrown.
  */
-export async function recordWalkthrough(browser: Browser, baseUrl: string, steps: WalkthroughStep[], outDir: string): Promise<Walkthrough> {
+export async function recordWalkthrough(browser: Browser, baseUrl: string, steps: WalkthroughStep[], outDir: string, options: BrowseOptions = {}): Promise<Walkthrough> {
+  const { session, allowOrigins = [] } = options;
   const origin = new URL(baseUrl).origin;
   const videoDir = join(outDir, "video");
   mkdirSync(videoDir, { recursive: true });
   const size = { width: 1280, height: 720 };
-  const context = await browser.newContext({ viewport: size, recordVideo: { dir: videoDir, size } });
+  const context = await browser.newContext({ viewport: size, recordVideo: { dir: videoDir, size }, storageState: session });
   const out: Walkthrough = { screenshots: [], ran: 0, signals: [] };
   let page: Page | undefined;
+  let trip: Trip | undefined;
   // Set when the guard blocked a step on its way off the app.
   let blocked = false;
   try {
-    await sameOriginOnly(context, origin);
+    await sameOriginOnly(context, origin, allowOrigins);
     page = await context.newPage();
-    out.signals = watchSignals(page, origin);
+    out.signals = watchSignals(page, origin, session !== undefined || allowOrigins.length > 0);
+    trip = watchTrip(page, origin, allowOrigins);
     page.setDefaultTimeout(STEP_TIMEOUT_MS);
     // A walkthrough that starts anywhere but a page shows a blank video.
     const all: WalkthroughStep[] = steps[0]?.action === "goto" ? steps : [{ action: "goto", path: "/" }, ...steps];
@@ -266,7 +329,7 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
       }
       // A click or a redirect can lead off the app. The guard aborts what it sees, which leaves
       // Chromium on its error page; either way the walkthrough cannot go on from there.
-      if (leftApp(page.url(), origin)) {
+      if (leftApp(page.url(), origin) || trip.strayed) {
         out.problem = `step ${i + 1} (${describeStep(step)}) left the app`;
         break;
       }
@@ -276,7 +339,8 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
     out.problem ??= (err as Error).message.split("\n")[0];
   } finally {
     // However the walkthrough ended, a page that is not the app means the video may show it.
-    const left = blocked || (page !== undefined && leftApp(page.url(), origin));
+    const left = blocked || trip?.strayed || trip?.shownOutside || (page !== undefined && leftApp(page.url(), origin));
+    if (trip?.used.size) out.usedOrigins = [...trip.used];
     if (left) out.problem = `${out.problem ?? "the walkthrough left the app"}; the video was discarded, as it may show a page outside the app`;
     const video = page?.video();
     await context.close();

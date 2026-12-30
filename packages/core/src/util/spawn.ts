@@ -16,6 +16,8 @@ export function spawnAndWait(
     log: number;
     timeoutMs: number;
     signal?: AbortSignal;
+    /** `cmd` is a whole command line for the shell. */
+    shell?: boolean;
     /**
      * Off Windows: send the command SIGTERM and wait this long before killing its process group, for
      * a command that starts children outside its group and stops them itself on SIGTERM.
@@ -23,11 +25,11 @@ export function spawnAndWait(
     termGraceMs?: number;
   },
 ): Promise<{ code: number | null; stdout: string }> {
-  const { cwd, env, log, timeoutMs, signal, termGraceMs } = options;
+  const { cwd, env, log, timeoutMs, signal, shell, termGraceMs } = options;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return resolve({ code: null, stdout: "" });
     // Its own process group off Windows, so a kill takes its children (browsers, agents) down with it.
-    const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", log], windowsHide: true, detached: process.platform !== "win32" });
+    const child = spawn(cmd, args, { cwd, env, shell, stdio: ["ignore", "pipe", log], windowsHide: true, detached: process.platform !== "win32" });
     let stdout = "";
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {

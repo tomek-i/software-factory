@@ -357,7 +357,7 @@ export type SettingKind =
   | { type: "integer"; min: number; max?: number }
   | { type: "number" }
   | { type: "enum"; options: string[] }
-  | { type: "string" }
+  | { type: "string"; multiline?: boolean }
   | { type: "list"; options?: string[] }
   | { type: "checks" }
   | { type: "models"; keys: string[] };

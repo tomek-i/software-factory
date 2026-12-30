@@ -159,6 +159,17 @@ export const DEFAULT_MODELS = {
   low_risk: Partial<Record<AgentRole | ReviewLens, ModelSpec>>;
 };
 
+export const APP_NOTES_MAX_CHARS = 2000;
+
+/** An `app.allow_origins` entry: an https origin, or `https://*.<domain>` for a domain's subdomains. */
+const allowedOriginSchema = z.string().superRefine((value, ctx) => {
+  const refuse = (message: string) => ctx.addIssue({ code: "custom", message });
+  if (!/^https:\/\//i.test(value)) return refuse("must start with https://");
+  const [, wildcard, host] = /^https:\/\/(\*\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::\d{1,5})?$/i.exec(value) ?? [];
+  if (!host || !URL.canParse(value)) return refuse("must be an origin such as https://login.example.com or https://*.example.com, without a path, query or login");
+  if (wildcard && (!host.includes(".") || /^[\d.]+$/.test(host))) refuse("a wildcard needs a domain of its own, such as https://*.example.com");
+});
+
 export const factoryConfigSchema = z.object({
   version: z.literal(1),
   project: z
@@ -191,6 +202,14 @@ export const factoryConfigSchema = z.object({
       // The narrated walkthrough: `auto` uses the narrate Claude Code plugin when it is installed (and
       // ffmpeg is on PATH), `off` keeps the silent video only, anything else is a path to narrate.mjs.
       narrate: z.string().min(1).default("auto"),
+      // Signs a test user in once `url` answers: a shell command that writes a Playwright storage
+      // state to $FACTORY_SESSION_FILE. The browser starts from it, so pages behind a login can be shot.
+      sign_in: z.string().min(1).optional(),
+      // Origins a page may be redirected through and back, such as a login service. A page that ends
+      // on one is still never shot.
+      allow_origins: z.array(allowedOriginSchema).default([]),
+      // For the capture agent only: how to reach the app's pages.
+      notes: z.string().max(APP_NOTES_MAX_CHARS).optional(),
     })
     .prefault({}),
   gates: z

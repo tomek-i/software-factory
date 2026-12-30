@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { CapturePlan, FactoryConfig } from "@factory/shared";
 import { WORKTREES_DIR } from "../git/worktrees.js";
@@ -6,9 +6,10 @@ import { uploadAttachments } from "../github/attachments.js";
 import { deleteMedia, publishMedia, type PublishedMedia } from "../github/media.js";
 import type { Project } from "../store/store.js";
 import { runCommand, type CommandRunner } from "../util/exec.js";
-import { launchBrowser, recordWalkthrough, shootPages, type Shot, type Walkthrough } from "./browser.js";
+import { launchBrowser, recordWalkthrough, shootPages, type BrowseOptions, type Shot, type Walkthrough } from "./browser.js";
 import { findNarrate, narrationScene, renderNarrated } from "./narrate.js";
 import { appUrl, freePort, startApp, type AppServer } from "./server.js";
+import { signIn } from "./sign-in.js";
 
 export type { Shot, Walkthrough } from "./browser.js";
 
@@ -85,12 +86,12 @@ async function captureWithPlaywright(request: CaptureRequest, run: CommandRunner
     let pages: PageCapture[] = [];
     let walkthrough: Walkthrough | undefined;
     // After: the run's worktree, which passed the gate and the reviews.
-    const after = await withApp(request, request.worktreePath, "after", async (server) => {
-      const shots = await shootPages(browser, server.url, plan.pages, outDir, "after");
+    const after = await withApp(request, request.worktreePath, "after", async (server, browse) => {
+      const shots = await shootPages(browser, server.url, plan.pages, outDir, "after", browse);
       pages = plan.pages.map((p) => ({ name: p.name, path: p.path, screen: p.screen, after: shots.get(p.name) ?? [] }));
       if (plan.walkthrough.length) {
-        walkthrough = await recordWalkthrough(browser, server.url, plan.walkthrough, outDir);
-        await narrate(request, server.url, walkthrough, run);
+        walkthrough = await recordWalkthrough(browser, server.url, plan.walkthrough, outDir, browse);
+        await narrate(request, server.url, walkthrough, run, browse.session);
       }
     });
     if (after) return { status: "failed", problem: after, pages: [], notes };
@@ -104,8 +105,8 @@ async function captureWithPlaywright(request: CaptureRequest, run: CommandRunner
     const warnings: string[] = [];
     if (existing.length) {
       beforeProblem = await withBeforeWorktree(request, run, warnings, (path) =>
-        withApp(request, path, "before", async (server) => {
-          const shots = await shootPages(browser, server.url, existing, outDir, "before");
+        withApp(request, path, "before", async (server, browse) => {
+          const shots = await shootPages(browser, server.url, existing, outDir, "before", browse);
           for (const page of pages) if (shots.has(page.name)) page.before = shots.get(page.name);
         }),
       );
@@ -121,7 +122,7 @@ async function captureWithPlaywright(request: CaptureRequest, run: CommandRunner
  * run went through every step: steps that failed there would fail narrate's recording too, after
  * the narration was already spoken (and, with a cloud voice, paid for).
  */
-async function narrate(request: CaptureRequest, baseUrl: string, walkthrough: Walkthrough, run: CommandRunner): Promise<void> {
+async function narrate(request: CaptureRequest, baseUrl: string, walkthrough: Walkthrough, run: CommandRunner, session?: string): Promise<void> {
   const scene = narrationScene(request.plan.walkthrough, baseUrl);
   if (!scene) return;
   const cli = findNarrate(request.app.narrate);
@@ -134,17 +135,17 @@ async function narrate(request: CaptureRequest, baseUrl: string, walkthrough: Wa
     walkthrough.narrationProblem = "not narrated, as the silent walkthrough did not finish";
     return;
   }
-  const result = await renderNarrated({ narrate: cli, scene, outDir: request.outDir, signal: request.signal, run });
+  const result = await renderNarrated({ narrate: cli, scene, outDir: request.outDir, session, allowOrigins: walkthrough.usedOrigins, signal: request.signal, run });
   if ("video" in result) walkthrough.narrated = result.video;
   else walkthrough.narrationProblem = result.problem;
 }
 
 /**
- * Start the app in `cwd`, run `use`, and stop the app again whatever happens, including a cancel
- * (the signal stops the server at once; the browser work then fails fast). Returns why the app
- * could not be used, or undefined.
+ * Start the app in `cwd`, sign in when `app.sign_in` says how, run `use`, and stop the app again
+ * whatever happens, including a cancel (the signal stops the server at once; the browser work then
+ * fails fast). The saved session is deleted with it. Returns why the app could not be used, or undefined.
  */
-async function withApp(request: CaptureRequest, cwd: string, label: string, use: (server: AppServer) => Promise<void>): Promise<string | undefined> {
+async function withApp(request: CaptureRequest, cwd: string, label: string, use: (server: AppServer, browse: BrowseOptions) => Promise<void>): Promise<string | undefined> {
   const port = await freePort(request.ports);
   let server: AppServer;
   try {
@@ -164,14 +165,22 @@ async function withApp(request: CaptureRequest, cwd: string, label: string, use:
   }
   const onAbort = () => void server.stop();
   request.signal?.addEventListener("abort", onAbort);
+  // In the run folder, not the worktree: it signs in whoever has it, so nothing may commit or upload it.
+  const session = join(request.outDir, `session-${label}.json`);
   try {
-    await use(server);
+    if (request.app.sign_in) {
+      const problem = await signIn({ command: request.app.sign_in, cwd, port, portEnv: request.app.port_env, passEnv: request.app.env, url: server.url, session, logFile: join(request.outDir, `sign-in-${label}.log`), signal: request.signal });
+      if (problem) return `the sign-in failed (${label}): ${problem}`;
+    }
+    await use(server, { ...(request.app.sign_in ? { session } : {}), allowOrigins: request.app.allow_origins });
     return undefined;
   } catch (err) {
     return `capturing the ${label} app failed: ${(err as Error).message.split("\n")[0]}`;
   } finally {
     request.signal?.removeEventListener("abort", onAbort);
     await server.stop();
+    // Windows can hold a file a moment longer than the process that had it open.
+    rmSync(session, { force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 

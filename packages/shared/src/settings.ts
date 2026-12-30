@@ -27,7 +27,7 @@ export type SettingKind =
   | { type: "integer"; min: number; max?: number }
   | { type: "number" }
   | { type: "enum"; options: readonly string[] }
-  | { type: "string" }
+  | { type: "string"; multiline?: boolean }
   | { type: "list"; options?: readonly string[] }
   | { type: "checks" }
   | { type: "models"; keys: readonly string[] };
@@ -80,6 +80,29 @@ export const SETTINGS: readonly Setting[] = [
     help: "Names of variables passed from your environment to the app. Tokens are never passed.",
     kind: { type: "list" },
     sensitive: "The app gets these variables from your environment while it runs code from the run's branch.",
+  },
+  {
+    path: "app.sign_in",
+    section: "app",
+    label: "Sign-in command",
+    help: "A shell command that signs a test user in and writes a Playwright session to $FACTORY_SESSION_FILE. The app's address is in $FACTORY_APP_URL. Needed only for pages behind a login.",
+    kind: { type: "string" },
+    sensitive: "Screenshots then show what this user sees, to everyone who can see the PR. Use a test user with test data.",
+  },
+  {
+    path: "app.allow_origins",
+    section: "app",
+    label: "Sites a page may pass through",
+    help: "Such as a login service: https://login.example.com, or https://*.example.com for its subdomains. A page that ends there is still not shot.",
+    kind: { type: "list" },
+    sensitive: "The browser may be sent to these sites with the test user's session.",
+  },
+  {
+    path: "app.notes",
+    section: "app",
+    label: "Notes on reaching pages",
+    help: "For the agent that plans the screenshots: test data, stable paths. At most 2,000 characters.",
+    kind: { type: "string", multiline: true },
   },
 
   gate("issue_writer", "Before factory new creates its issues."),

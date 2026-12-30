@@ -40,6 +40,22 @@ describe("factoryConfigSchema", () => {
     expect(factoryConfigSchema.parse({ version: 1, app: { url: "http://127.0.0.1:{port}/app", env: ["DATABASE_URL"] } }).app.env).toEqual(["DATABASE_URL"]);
   });
 
+  it("takes only https origins in app.allow_origins, with a wildcard only below a domain", () => {
+    const parse = (origin: string) => factoryConfigSchema.safeParse({ version: 1, app: { allow_origins: [origin] } });
+    for (const ok of ["https://login.example.com", "https://login.example.com:8443", "https://*.clerk.accounts.dev", "https://*.example.com"]) expect(parse(ok).success, ok).toBe(true);
+    for (const bad of ["*", "https://*", "https://*.dev", "https://*.1.2.3.4", "https://a.*.example.com", "http://login.example.com", "login.example.com", "https://example.com/", "https://example.com/login", "https://example.com?x", "https://example.com#x", "https://me:pw@example.com", "https://example.com:99999", ""]) expect(parse(bad).success, bad).toBe(false);
+    expect(parse("https://*.dev").error!.issues[0]).toMatchObject({ path: ["app", "allow_origins", 0], message: "a wildcard needs a domain of its own, such as https://*.example.com" });
+  });
+
+  it("leaves sign_in and notes out by default, and limits how long the notes are", () => {
+    const app = factoryConfigSchema.parse({ version: 1 }).app;
+    expect(app).toMatchObject({ allow_origins: [] });
+    expect(app.sign_in).toBeUndefined();
+    expect(app.notes).toBeUndefined();
+    expect(factoryConfigSchema.safeParse({ version: 1, app: { notes: "x".repeat(2000) } }).success).toBe(true);
+    expect(factoryConfigSchema.safeParse({ version: 1, app: { notes: "x".repeat(2001) } }).success).toBe(false);
+  });
+
   it("fills safe defaults from a minimal config", () => {
     const config = factoryConfigSchema.parse({ version: 1 });
 
