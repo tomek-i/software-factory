@@ -8,6 +8,19 @@ import { MEDIA_MARKER } from "../github/media.js";
 import { runDirOf } from "./driver.js";
 
 describe("PipelineDriver > capture", () => {
+  it("gives the project's app notes to the capture agent alone, and nothing without them", async () => {
+    const notes = "The demo campaign is at /dev/demo/campaign.";
+    const noted = setup(steps(), { config: captureConfig(`app:\n  start: "node app.js"\n  notes: "${notes}"\n`), capture: fakeCapture().port });
+    await noted.driver.drive(noted.driver.startRun(12).id);
+    const calls = noted.fake.calls();
+    expect(calls.filter((c) => c.stdin.includes(notes)).map((c) => c.role)).toEqual(["capture"]);
+    expect(calls.find((c) => c.role === "capture")!.stdin).toContain(`## App notes\nHow to reach this app's pages, from the project's config:\n\n${notes}`);
+
+    const plain = setup(steps(), { config: captureConfig(), capture: fakeCapture().port });
+    await plain.driver.drive(plain.driver.startRun(12).id);
+    expect(plain.fake.calls().find((c) => c.role === "capture")!.stdin).not.toContain("App notes");
+  });
+
   it("uploads and links the narrated walkthrough instead of the silent one", async () => {
     const narrated = { video: "/x/walkthrough.webm", narrated: "/x/walkthrough-narrated.mp4", screenshots: [], ran: 2, signals: [] };
     const capture = fakeCapture({ result: { walkthrough: narrated } });

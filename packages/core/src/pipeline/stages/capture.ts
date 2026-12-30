@@ -92,6 +92,11 @@ function captureSkipped(ctx: StageContext, run: Run): string | undefined {
   return undefined;
 }
 
+/** The project's own notes on how to reach its pages (`app.notes`), for the capture agent. */
+function appNotes(notes: string | undefined): { title: string; body: string }[] {
+  return notes?.trim() ? [{ title: "App notes", body: `How to reach this app's pages, from the project's config:\n\n${notes}` }] : [];
+}
+
 /**
  * The capture agent's plan, or why there is none. `stop` ends the stage for now (a usage limit, or
  * the run was cancelled while the agent ran).
@@ -134,7 +139,7 @@ async function capturePlan(ctx: StageContext, run: Run, worktree: Worktree, roun
         lessons: ctx.lessons(),
         branch: worktree.branch,
         defaultBranch: ctx.defaultBranch,
-        sections: [...ctx.triageScope(dir), ...ctx.acceptedSpec(run)],
+        sections: [...ctx.triageScope(dir), ...ctx.acceptedSpec(run), ...appNotes(ctx.deps.config.app.notes)],
         instructions: [
           `Plan the screenshots and the walkthrough of the change on branch \`${worktree.branch}\`.`,
           `Base: \`${base}\` (where the branch left ${ctx.defaultBranch}). Commit: \`${head}\`.`,

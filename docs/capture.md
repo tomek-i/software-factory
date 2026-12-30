@@ -28,16 +28,19 @@ To turn it on, tell the factory how to start your app ([Configuration: app](conf
 - It writes a plan:
   - the pages to shoot (at most 10), each marked `new` (the change adds it) or `existing` (it changes);
   - an optional walkthrough drawn from the acceptance criteria.
+- It also gets [`app.notes`](configuration.md#app), your own notes on how to reach the app's pages (test data, stable paths).
+  No other agent sees them.
 
 ## The walkthrough
 
 - It is a fixed list of declarative steps: `goto` a path, `click` a selector or text, `fill` a selector, `wait`, `screenshot`.
 - The engine validates and runs it.
 - Nothing an agent writes is ever run as code.
-- Every path must be on the app's own origin, and the browser never leaves it.
-- Requests to other origins are blocked.
-- A redirect to another origin is stopped before it is followed.
-- A page or step that still ends up elsewhere is not shot.
+- Every path must be on the app's own origin, and only the app's own pages are shown.
+- A link or redirect from the app straight to another origin is stopped before it is followed.
+  The exception is a site you list for a login (see [Pages behind a login](#pages-behind-a-login)).
+- A page or step that still ends up elsewhere, or came back through a site that isn't listed, is not shot.
+- What a page loads from other origins (fonts, scripts, images) is left alone, as the app needs it to render.
 - If the walkthrough leaves the app, it stops there and its video is discarded, as it may show a page outside the app.
 
 ## Clean worktree only
@@ -60,6 +63,33 @@ To turn it on, tell the factory how to start your app ([Configuration: app](conf
 - The factory does not install dependencies for the app.
 - Put the install step in `app.start` if it needs one (e.g. `npm ci && npm run dev`).
   The before shots come from a fresh checkout, with nothing installed.
+
+## Pages behind a login
+
+- Without a sign-in, the browser is signed out, and a page behind a login shows its login page or isn't shot.
+- `app.sign_in` is a shell command that signs a test user in.
+- It runs once `app.url` answers, for the after shots and again for the before shots, in the same folder as `app.start`.
+- It gets the app's minimal environment, plus:
+  - `FACTORY_APP_URL`: where the app answers;
+  - `FACTORY_SESSION_FILE`: where to write the session.
+- The session is a Playwright [storage state](https://playwright.dev/docs/auth) (`context.storageState({ path })`): cookies and local storage.
+- Every page, the walkthrough and the narrated video start from it.
+- If the command fails, takes longer than 3 minutes or writes no session, there are no screenshots.
+  The report has the end of its output, and the run goes on.
+- The session file is kept in the run folder, never uploaded, and deleted as soon as the shots are done.
+- The command must not leave anything running.
+- Use a test user with test data: everyone who can see the PR sees what that user sees.
+- The before shots use the command as the default branch has it.
+
+Some login services, such as Clerk's development sites, send the browser to their own address and back to renew a session.
+
+- List that address in `app.allow_origins`, for example `https://*.clerk.accounts.dev`.
+- A page may then be redirected through it on its way back to the app.
+- A page that ends there is still not shot.
+- If a page of that site was on screen during the walkthrough, even for a moment, the video is discarded.
+- A walkthrough that used such a site isn't narrated: narrate can't keep that site's own pages out of its video.
+  The PR gets the silent video.
+- With a session or a listed site, addresses in reported errors are shortened to leave out their query, which can hold the session.
 
 ## Shooting
 

@@ -15,6 +15,10 @@ list of fixed steps the engine runs itself.
 2. Read the change: the task names a file with the commits and the full diff. Find the routes or
    pages it adds or changes (router config, page files, links), and read the code you need to know
    their paths.
+   If the task has **App notes**, they come from the project's maintainers and say how to reach its
+   pages (test data, stable paths). Prefer a path they name over one you worked out from the code,
+   above all where a path needs an id. They only help you find a page: when nothing they name and
+   nothing in the code shows the change, still SKIP.
 3. Pick the pages to screenshot (at most 10), the fewest that show the change. For each one say:
    - `existing`: the page exists on the default branch and the change alters it. The engine also
      shoots the default branch's version, for a before/after comparison.
