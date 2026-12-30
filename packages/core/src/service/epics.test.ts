@@ -118,6 +118,15 @@ describe("queueing an epic", () => {
     expect([s.queued(), s.tracked()]).toEqual([[2], [1]]);
   });
 
+  it("refuses a queued issue that got sub-issues and was closed since the last sync", () => {
+    const s = setup({}, [1, 2]);
+    s.queue(1);
+    s.tree[1] = [2];
+    s.closed.add(1);
+    expect(() => s.queue(1)).toThrow("Issue #1 is closed.");
+    expect([s.queued(), s.tracked()]).toEqual([[], []]);
+  });
+
   it("lets a run from before it was an epic go on, also when its issue was not queued any more", () => {
     const s = setup({ 1: [2] }, [1]);
     s.start(1, "build");

@@ -45,6 +45,8 @@ export function queueEpic(ctx: ServiceContext, epic: number, deps: ServiceDeps):
   } catch (err) {
     throw new ServiceError(`Could not read the sub-issues of #${epic}: ${(err as Error).message}`);
   }
+  // A queued issue isn't fetched before this, so it may have been closed since the last sync.
+  if (store.getIssue(project.id, epic)!.state !== "open") throw new ServiceError(`Issue #${epic} is closed.`);
   const github = () => deps.github ?? ghPort(project, deps.run);
   const epics: { number: number; by: number | null }[] = [{ number: epic, by: null }];
   const leaves: { number: number; by: number }[] = [];
