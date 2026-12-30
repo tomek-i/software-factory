@@ -72,11 +72,19 @@ describe("shootApp", () => {
 describe("withoutQueries", () => {
   it("drops the query of any URL or path, and keeps the rest of the text", () => {
     expect(withoutQueries("request failed: GET https://a.test/x?token=1&b=(2) (net::ERR_FAILED)")).toBe("request failed: GET https://a.test/x?... (net::ERR_FAILED)");
-    expect(withoutQueries("WebSocket connection to 'wss://a.test/hmr?token=1' failed")).toBe("WebSocket connection to 'wss://a.test/hmr?...' failed");
+    expect(withoutQueries("WebSocket connection to 'wss://a.test/hmr?token=1' failed")).toBe("WebSocket connection to 'wss://a.test/hmr?... failed");
     expect(withoutQueries("could not load /cb?token=1, sorry")).toBe("could not load /cb?... sorry");
     expect(withoutQueries("at http://a.test/#access_token=1")).toBe("at http://a.test/?...");
+    expect(withoutQueries(`GET https://a.test/cb?d={"t":"SECRET"} and /cb?it's&token=SECRET or /cb?SECRET`)).toBe("GET https://a.test/cb?... and /cb?... or /cb?...");
+    expect(withoutQueries('Navigation to "http://a.test/" is interrupted by another navigation to "http://a.test/?token=1"')).toBe('Navigation to "http://a.test/" is interrupted by another navigation to "http://a.test/?...');
     expect(withoutQueries("Really? Yes: issue #12 (a=b)")).toBe("Really? Yes: issue #12 (a=b)");
   });
+});
+
+it("doesn't slow down on a page that logs a huge blob", () => {
+  const started = performance.now();
+  for (const blob of ["a", "?", "#", "/"]) expect(withoutQueries(blob.repeat(1_000_000)).length).toBeLessThanOrEqual(4004);
+  expect(performance.now() - started).toBeLessThan(1000);
 });
 
 describe("originListed", () => {

@@ -220,12 +220,30 @@ export async function shootApp(page: Page, origin: string, trip: Trip, file: str
   return true;
 }
 
-/** The text without the queries of its URLs, whatever their scheme, and of paths such as `/cb?token=x`. */
+/**
+ * The start of the text, without the queries of its URLs, whatever their scheme, and of paths such as
+ * `/cb?token=x`. All up to the next space goes, quotes too: they can be part of a query. Word by word
+ * and cut first, as a page can log a blob of any size.
+ */
 export function withoutQueries(text: string): string {
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, "$1?...").replace(/[?#][^\s'"]*=[^\s'"]*/g, "?...");
+  return text.slice(0, 4000).replace(/\S+/g, (word) => {
+    const at = word.search(/[?#]/);
+    if (at === -1) return word;
+    return word.lastIndexOf("/", at) !== -1 || word.includes("=", at) ? `${word.slice(0, at)}?...` : word;
+  });
 }
 
-/** `hideQueries`: around a login a query can carry the session, and signals are published in the PR. */
+/** Around a login a query can carry the session, and what goes wrong is published in the PR. */
+function hidesQueries({ session, allowOrigins }: BrowseOptions): boolean {
+  return session !== undefined || !!allowOrigins?.length;
+}
+
+/** The first line of an error, for the report. Playwright's name the URLs it was going to. */
+function errorLine(err: unknown, hideQueries: boolean): string {
+  const line = (err as Error).message.split("\n")[0]!;
+  return hideQueries ? withoutQueries(line) : line;
+}
+
 function watchSignals(page: Page, origin: string, hideQueries: boolean): string[] {
   const signals: string[] = [];
   const add = (text: string) => signals.push(originFree(hideQueries ? withoutQueries(text) : text, origin).slice(0, 500));
@@ -265,7 +283,7 @@ export async function shootPages(browser: Browser, baseUrl: string, pages: Captu
       try {
         await sameOriginOnly(context, origin, allowOrigins);
         const page = await context.newPage();
-        const signals = watchSignals(page, origin, session !== undefined || allowOrigins.length > 0);
+        const signals = watchSignals(page, origin, hidesQueries(options));
         const trip = watchTrip(page, origin, allowOrigins);
         const file = join(outDir, `${prefix}-${target.name}-${width}.png`);
         try {
@@ -276,7 +294,7 @@ export async function shootPages(browser: Browser, baseUrl: string, pages: Captu
           if (await shootApp(page, origin, trip, file, true)) shots.push({ width, file, signals });
           else shots.push({ width, signals, error: NOT_SHOT });
         } catch (err) {
-          shots.push({ width, signals, error: blockedByGuard(err) ? NOT_SHOT : (err as Error).message.split("\n")[0] });
+          shots.push({ width, signals, error: blockedByGuard(err) ? NOT_SHOT : errorLine(err, hidesQueries(options)) });
         }
       } finally {
         await context.close();
@@ -340,7 +358,7 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
   try {
     await sameOriginOnly(context, origin, allowOrigins);
     page = await context.newPage();
-    out.signals = watchSignals(page, origin, session !== undefined || allowOrigins.length > 0);
+    out.signals = watchSignals(page, origin, hidesQueries(options));
     trip = watchTrip(page, origin, allowOrigins);
     page.setDefaultTimeout(STEP_TIMEOUT_MS);
     // A walkthrough that starts anywhere but a page shows a blank video.
@@ -351,7 +369,7 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
         out.ran++;
       } catch (err) {
         blocked = blockedByGuard(err);
-        out.problem = blocked ? `step ${i + 1} (${describeStep(step)}) left the app` : `step ${i + 1} (${describeStep(step)}): ${(err as Error).message.split("\n")[0]}`;
+        out.problem = blocked ? `step ${i + 1} (${describeStep(step)}) left the app` : `step ${i + 1} (${describeStep(step)}): ${errorLine(err, hidesQueries(options))}`;
         break;
       }
       // A click or a redirect can lead off the app. The guard aborts what it sees, which leaves
@@ -363,7 +381,7 @@ export async function recordWalkthrough(browser: Browser, baseUrl: string, steps
     }
     await page.waitForTimeout(800); // so the last state is visible in the video
   } catch (err) {
-    out.problem ??= (err as Error).message.split("\n")[0];
+    out.problem ??= errorLine(err, hidesQueries(options));
   } finally {
     const video = page?.video();
     await context.close();

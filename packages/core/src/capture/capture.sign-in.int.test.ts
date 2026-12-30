@@ -24,6 +24,7 @@ require("http").createServer((req, res) => {
   const url = new URL(req.url, "http://" + req.headers.host);
   const cookies = Object.fromEntries((req.headers.cookie ?? "").split("; ").map((c) => c.split("=")));
   if (url.pathname === "/favicon.ico") return res.end();
+  if (url.pathname === "/crash") return req.destroy();
   if (url.searchParams.has("token")) return res.writeHead(307, { "set-cookie": "fresh=1; Path=/", location: url.pathname }).end();
   if (process.env.LOGIN_URL && !cookies.fresh) return res.writeHead(307, { location: process.env.LOGIN_URL + "?back=" + encodeURIComponent(url.href) }).end();
   res.setHeader("content-type", "text/html");
@@ -56,7 +57,7 @@ async function site(answer: (back: string, ...args: Parameters<RequestListener>)
   return { origin: `http://127.0.0.1:${(server.address() as { port: number }).port}`, hits };
 }
 
-async function capture(login: string, app: Partial<ReturnType<typeof appConfig>>, options: { signal?: AbortSignal; run?: CommandRunner; say?: string } = {}) {
+async function capture(login: string, app: Partial<ReturnType<typeof appConfig>>, options: { signal?: AbortSignal; run?: CommandRunner; say?: string; path?: string } = {}) {
   // Without a login site the app never sends the browser away for a token.
   if (login) process.env.LOGIN_URL = `${login}/handshake`;
   const { root } = repoWithRemote({ "app.js": APP, "sign-in.js": SIGN_IN, ".gitignore": ".worktrees/\n" });
@@ -69,7 +70,7 @@ async function capture(login: string, app: Partial<ReturnType<typeof appConfig>>
     worktreePath: worktree.path,
     defaultBranch: "main",
     app: { ...appConfig(), ...app },
-    plan: capturePlanSchema.parse({ pages: [{ name: "home", path: "/", screen: "existing" }], walkthrough: [{ action: "goto", path: "/", ...(options.say ? { say: options.say } : {}) }] }),
+    plan: capturePlanSchema.parse({ pages: [{ name: "home", path: options.path ?? "/", screen: "existing" }], walkthrough: [{ action: "goto", path: options.path ?? "/", ...(options.say ? { say: options.say } : {}) }] }),
     outDir,
     ports: [],
     signal: options.signal,
@@ -152,6 +153,16 @@ console.log(JSON.stringify({ ok: true, video }));
     const { result } = await capture(flashes.origin, { allow_origins: [flashes.origin] });
     expect(result.walkthrough!.problem).toContain("the video was discarded");
     expect(result.walkthrough!.video).toBeUndefined();
+  });
+
+  it("leaves the query out of the error of a page that doesn't load", async () => {
+    const { result } = await capture("", {}, { path: "/crash?token=secret" });
+    const { error, signals } = result.pages[0]!.after[0]!;
+    expect(error).toMatch(/\/crash\?\.\.\./);
+    expect(signals.join()).toMatch(/\/crash\?\.\.\./);
+    expect(result.walkthrough!.problem).toMatch(/^step 1 .*\/crash\?\.\.\./);
+    // The step itself is named as the plan has it.
+    expect(JSON.stringify([error, signals, result.walkthrough!.problem!.replace("goto /crash?token=secret", "")])).not.toContain("secret");
   });
 
   it("takes no screenshots when the sign-in fails, and says why", async () => {

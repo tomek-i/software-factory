@@ -78,6 +78,7 @@ export function playwrightCapture(project: Project, run: CommandRunner = runComm
 async function captureWithPlaywright(request: CaptureRequest, run: CommandRunner): Promise<CaptureResult> {
   const { plan, outDir } = request;
   const notes: string[] = [];
+  const warnings: string[] = [];
   const launched = await launchBrowser(request.app.narrate);
   if ("problem" in launched) return { status: "skipped", problem: launched.problem, pages: [], notes };
   const { browser } = launched;
@@ -86,7 +87,7 @@ async function captureWithPlaywright(request: CaptureRequest, run: CommandRunner
     let pages: PageCapture[] = [];
     let walkthrough: Walkthrough | undefined;
     // After: the run's worktree, which passed the gate and the reviews.
-    const after = await withApp(request, request.worktreePath, "after", async (server, browse) => {
+    const after = await withApp(request, request.worktreePath, "after", warnings, async (server, browse) => {
       const shots = await shootPages(browser, server.url, plan.pages, outDir, "after", browse);
       pages = plan.pages.map((p) => ({ name: p.name, path: p.path, screen: p.screen, after: shots.get(p.name) ?? [] }));
       if (plan.walkthrough.length) {
@@ -102,10 +103,9 @@ async function captureWithPlaywright(request: CaptureRequest, run: CommandRunner
     const existing = plan.pages.filter((p) => p.screen === "existing");
     for (const p of plan.pages) if (p.screen === "new") notes.push(`no before shot of ${p.name} (${p.path}): it is a new screen`);
     let beforeProblem: string | undefined;
-    const warnings: string[] = [];
     if (existing.length) {
       beforeProblem = await withBeforeWorktree(request, run, warnings, (path) =>
-        withApp(request, path, "before", async (server, browse) => {
+        withApp(request, path, "before", warnings, async (server, browse) => {
           const shots = await shootPages(browser, server.url, existing, outDir, "before", browse);
           for (const page of pages) if (shots.has(page.name)) page.before = shots.get(page.name);
         }),
@@ -151,7 +151,7 @@ async function narrate(request: CaptureRequest, baseUrl: string, walkthrough: Wa
  * whatever happens, including a cancel (the signal stops the server at once; the browser work then
  * fails fast). The saved session is deleted with it. Returns why the app could not be used, or undefined.
  */
-async function withApp(request: CaptureRequest, cwd: string, label: string, use: (server: AppServer, browse: BrowseOptions) => Promise<void>): Promise<string | undefined> {
+async function withApp(request: CaptureRequest, cwd: string, label: string, warnings: string[], use: (server: AppServer, browse: BrowseOptions) => Promise<void>): Promise<string | undefined> {
   const port = await freePort(request.ports);
   let server: AppServer;
   try {
@@ -174,9 +174,17 @@ async function withApp(request: CaptureRequest, cwd: string, label: string, use:
   // In the run folder, not the worktree: it signs in whoever has it, so nothing may commit or upload it.
   const session = join(request.outDir, `session-${label}.json`);
   // Windows can hold a file a moment longer than the process that had it open.
-  const dropSession = () => rmSync(session, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const dropSession = () => {
+    try {
+      rmSync(session, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      return undefined;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
   // Ctrl+C ends the factory without running the `finally` below.
-  process.on("exit", dropSession);
+  const onExit = () => void dropSession();
+  process.on("exit", onExit);
   try {
     if (request.app.sign_in) {
       const problem = await signIn({ command: request.app.sign_in, cwd, port, portEnv: request.app.port_env, passEnv: request.app.env, url: server.url, session, logFile: join(request.outDir, `sign-in-${label}.log`), signal: request.signal });
@@ -191,8 +199,10 @@ async function withApp(request: CaptureRequest, cwd: string, label: string, use:
     try {
       await server.stop();
     } finally {
-      process.off("exit", dropSession);
-      dropSession();
+      const problem = dropSession();
+      // One that can't be deleted yet is tried again when the factory ends.
+      if (problem === undefined) process.off("exit", onExit);
+      else warnings.push(`could not delete the saved session ${session}: ${problem}`);
     }
   }
 }

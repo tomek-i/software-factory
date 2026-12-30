@@ -50,6 +50,18 @@ describe("signIn", () => {
     expect(await start()).toBe("the command wrote no session to $FACTORY_SESSION_FILE");
   });
 
+  // On Windows nothing tells which processes an ended command had started.
+  it.skipIf(process.platform === "win32")("stops what a command that went well left running", async () => {
+    const { dir, start } = setup(
+      `const child = require("child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); child.unref();
+       fs.writeFileSync("pid.txt", String(child.pid)); fs.writeFileSync(out, JSON.stringify(${SESSION}));`,
+    );
+    expect(await start()).toBeUndefined();
+    const pid = Number(readFileSync(join(dir, "pid.txt"), "utf8"));
+    for (let i = 0; i < 40 && isAlive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(isAlive(pid)).toBe(false);
+  });
+
   it("stops a command that takes too long, or is cancelled, and leaves nothing running", async () => {
     for (const how of ["timeout", "cancel"] as const) {
       const { dir, start } = setup(`fs.writeFileSync("pid.txt", String(process.pid)); setInterval(() => {}, 1000);`);
