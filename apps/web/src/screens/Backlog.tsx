@@ -20,9 +20,16 @@ function QueueButton({ project, issue }: { project: string; issue: BacklogIssue 
     mutationFn: () => api.queue(project, issue.number, !issue.queued),
     onSettled: () => queryClient.invalidateQueries(),
   });
+  const nothingLeft = !issue.queued && issue.subIssues !== undefined && issue.subIssues.closed === issue.subIssues.total;
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button size="sm" variant={issue.queued ? "outline" : "secondary"} disabled={toggle.isPending} onClick={() => toggle.mutate()}>
+      <Button
+        size="sm"
+        variant={issue.queued ? "outline" : "secondary"}
+        disabled={toggle.isPending || nothingLeft}
+        title={nothingLeft ? "All its sub-issues are closed" : undefined}
+        onClick={() => toggle.mutate()}
+      >
         {issue.queued ? "Unqueue" : issue.subIssues ? "Queue all" : "Queue"}
       </Button>
       {toggle.error && (
@@ -192,7 +199,10 @@ export function BacklogTable({ project, issues, label }: { project: string; issu
                   )}
                   {issue.subIssues && (
                     <span className="font-mono text-xs text-muted-foreground" title={`${issue.subIssues.closed} of ${issue.subIssues.total} sub-issues closed`}>
-                      {issue.subIssues.closed}/{issue.subIssues.total}
+                      <span aria-hidden>
+                        {issue.subIssues.closed}/{issue.subIssues.total}
+                      </span>
+                      <span className="sr-only">{`${issue.subIssues.closed} of ${issue.subIssues.total} sub-issues closed`}</span>
                     </span>
                   )}
                   <QueueButton project={project} issue={issue} />

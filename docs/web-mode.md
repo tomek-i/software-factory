@@ -128,7 +128,7 @@ What `factory show <run>` prints, in the browser.
 Each project's open issues.
 
 - An epic is a row that opens and closes, with its sub-issues indented below it in GitHub's order.
-  - Its count, such as "1/3", is how many of its sub-issues are closed; closed ones have no row.
+  - Its count, such as "1/3", is how many of its sub-issues are closed; closed ones have no row, and ones in another repository are left out.
   - Epics start open, and the browser remembers the ones you close.
   - "Queue all" queues its open sub-issues (see [Epics](runs.md#epics)).
   - A sub-issue whose epic is closed or not synced is listed like any other issue.

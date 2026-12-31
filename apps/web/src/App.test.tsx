@@ -1359,11 +1359,21 @@ describe("backlog", () => {
       expect(titles()).toEqual(["Regular", "Big feature", "First part", "Second part"]);
       const epic = rowOf("Big feature");
       expect(epic.getByText("epic")).toBeTruthy();
-      expect(epic.getByTitle("1 of 3 sub-issues closed").textContent).toBe("1/3");
+      expect(epic.getByText("1/3")).toBeTruthy();
+      expect(epic.getByText("1 of 3 sub-issues closed")).toBeTruthy();
       expect(rowOf("First part").getByText("Sub-issue of #5")).toBeTruthy();
       expect(rowOf("Regular").queryByText("epic")).toBeNull();
       await userEvent.setup().click(epic.getByRole("button", { name: "Queue all" }));
       expect(server.posts.map((p) => p.path)).toEqual(["/api/projects/p1/issues/5/queue"]);
+    });
+
+    it("has nothing to queue once its sub-issues are all closed, but can still be unqueued", async () => {
+      const subIssues = { numbers: [6], closed: 1, total: 1 };
+      server.backlog.issues = [issue({ number: 5, title: "Finished", subIssues }), issue({ number: 4, title: "Finished, queued", queued: true, subIssues })];
+      renderAt("/backlog");
+      await screen.findByText("Finished");
+      expect(rowOf("Finished").getByRole<HTMLButtonElement>("button", { name: "Queue all" }).disabled).toBe(true);
+      expect(rowOf("Finished, queued").getByRole<HTMLButtonElement>("button", { name: "Unqueue" }).disabled).toBe(false);
     });
 
     it("closes and opens, and stays closed after a reload", async () => {

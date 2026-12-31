@@ -72,6 +72,11 @@ describe("backlogRows", () => {
       expect(backlogRows(issues, "ui", new Set([1]))[1]!.toggle).toEqual({ open: true, forced: true });
     });
 
+    it("keeps all sub-issues, open, when the epic and one of them carry it", () => {
+      const both = [issue(3, { parent: 1 }), issue(2, { parent: 1, labels: ["ui"] }), issue(1, { subs: [2, 3], labels: ["ui"] })];
+      expect(drawn(both, "ui", [1])).toEqual(["1v", ".2", ".3"]);
+    });
+
     it("lists nothing when no issue carries it", () => {
       expect(drawn(issues, "docs")).toEqual([]);
     });

@@ -156,8 +156,7 @@ export interface RunChecksView {
 /** One run in full, for its detail view: no absolute local path in it. */
 export interface RunDetail {
   run: RunRow;
-  /** The run's issue, with its GitHub link when it is synced. */
-  /** `parent` is the epic it is a sub-issue of. */
+  /** The run's issue, with its GitHub link when it is synced. `parent` is the epic it is a sub-issue of. */
   issue: { number: number; title: string; url: string | null; parent?: { number: number; url: string | null } } | null;
   /** Whether the run folder exists yet; without it there are no files or sections. */
   hasRunDir: boolean;
