@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.10.0](https://github.com/tomek-i/software-factory/compare/v0.9.0...v0.10.0) (2026-12-31)
+
+
+### Features
+
+* **capture:** screenshot pages behind a login ([#391](https://github.com/tomek-i/software-factory/issues/391)) ([8cad989](https://github.com/tomek-i/software-factory/commit/8cad989f072830299ea992d6ee277b67da6e2434)), closes [#246](https://github.com/tomek-i/software-factory/issues/246) [#247](https://github.com/tomek-i/software-factory/issues/247) [#248](https://github.com/tomek-i/software-factory/issues/248)
+* **core:** let an agent settle a loop that stopped ([#383](https://github.com/tomek-i/software-factory/issues/383)) ([d85d50b](https://github.com/tomek-i/software-factory/commit/d85d50b5c096fc482a08ab919272601d0c7b6420)), closes [#263](https://github.com/tomek-i/software-factory/issues/263)
+* **core:** merge one run at a time per project ([#379](https://github.com/tomek-i/software-factory/issues/379)) ([3ba5d87](https://github.com/tomek-i/software-factory/commit/3ba5d876457e7dee27f07d4612151ea66023f76e)), closes [#371](https://github.com/tomek-i/software-factory/issues/371)
+* **core:** order the queue by priority and hold blocked issues ([#381](https://github.com/tomek-i/software-factory/issues/381)) ([a45cc1e](https://github.com/tomek-i/software-factory/commit/a45cc1ef24e7a9ee010f68c1e14d4e8e59b23619)), closes [#264](https://github.com/tomek-i/software-factory/issues/264)
+* **core:** report whether a project's runs succeed ([#382](https://github.com/tomek-i/software-factory/issues/382)) ([a7461e7](https://github.com/tomek-i/software-factory/commit/a7461e78a6a345903c66b3c91696ab78cd59b76c)), closes [#328](https://github.com/tomek-i/software-factory/issues/328)
+* **core:** store which issues are sub-issues of which ([#392](https://github.com/tomek-i/software-factory/issues/392)) ([302df81](https://github.com/tomek-i/software-factory/commit/302df8177e6b42efadf8d6fff3fe9b2cffc94f12)), closes [#297](https://github.com/tomek-i/software-factory/issues/297)
+* queue an epic's sub-issues in its place ([#393](https://github.com/tomek-i/software-factory/issues/393)) ([8f2f9a6](https://github.com/tomek-i/software-factory/commit/8f2f9a68e13e53c7363fd425757758049ab1aa3e)), closes [#298](https://github.com/tomek-i/software-factory/issues/298)
+* **web:** nest sub-issues under their epic in the backlog ([#395](https://github.com/tomek-i/software-factory/issues/395)) ([bfb4c63](https://github.com/tomek-i/software-factory/commit/bfb4c63bd5365d0d2eecf09064d130c413905e09)), closes [#300](https://github.com/tomek-i/software-factory/issues/300)
+
 ## [0.9.0](https://github.com/tomek-i/software-factory/compare/v0.8.0...v0.9.0) (2026-12-29)
 
 
