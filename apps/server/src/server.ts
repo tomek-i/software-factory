@@ -157,7 +157,8 @@ export interface RunChecksView {
 export interface RunDetail {
   run: RunRow;
   /** The run's issue, with its GitHub link when it is synced. */
-  issue: { number: number; title: string; url: string | null } | null;
+  /** `parent` is the epic it is a sub-issue of. */
+  issue: { number: number; title: string; url: string | null; parent?: { number: number; url: string | null } } | null;
   /** Whether the run folder exists yet; without it there are no files or sections. */
   hasRunDir: boolean;
   /** Every file in the run folder, sorted, `/`-separated. */
@@ -390,6 +391,8 @@ export function createServer(options: ServerOptions): FastifyInstance {
       const position = queue.indexOf(issue.number);
       const waitingOn = waiting.has(issue.number) ? blockersText(openBlockers(store, project.id, issue)) : undefined;
       const epic = epicNote(store, issue);
+      const parent = store.parentOf(project.id, issue.number);
+      const subs = store.subIssuesOf(project.id, issue.number);
       return {
         number: issue.number,
         title: issue.title,
@@ -405,6 +408,8 @@ export function createServer(options: ServerOptions): FastifyInstance {
         priorityByHand: issue.priority !== null,
         ...(waitingOn ? { waitingOn } : {}),
         ...(epic ? { epic } : {}),
+        ...(parent === undefined ? {} : { parent }),
+        ...(subs.length > 0 ? { subIssues: { numbers: subs.map((s) => s.number), closed: subs.filter((s) => s.state === "closed").length, total: subs.length } } : {}),
         trusted: isTrustedIssue(config, issue),
         run: latest ? { id: latest.id, state: latest.state, waitingGate: latest.waiting_gate } : null,
       };
@@ -479,9 +484,11 @@ export function createServer(options: ServerOptions): FastifyInstance {
     const redact = redactorOf(ctx, run);
     const row = rowOf(req.params.key, ctx, run, new Date().toISOString());
     const synced = run.issue_number === null ? undefined : ctx.store.getIssue(ctx.project.id, run.issue_number);
+    const epic = run.issue_number === null ? undefined : ctx.store.parentOf(ctx.project.id, run.issue_number);
+    const parent = epic === undefined ? {} : { parent: { number: epic, url: ctx.store.getIssue(ctx.project.id, epic)?.url ?? null } };
     return {
       run: { ...row, ...(row.reason === undefined ? {} : { reason: redact(row.reason) }) },
-      issue: run.issue_number === null ? null : { number: run.issue_number, title: synced?.title ?? run.title, url: synced?.url ?? null },
+      issue: run.issue_number === null ? null : { number: run.issue_number, title: synced?.title ?? run.title, url: synced?.url ?? null, ...parent },
       hasRunDir: overview.hasRunDir,
       files: overview.files,
       unshown: Object.fromEntries(

@@ -815,6 +815,18 @@ describe("run details", () => {
     await waitFor(() => expect(server.posts.at(-1)).toEqual({ path: "/api/projects/p1/runs/run-2/cancel", body: { state: "needs_human" } }));
   });
 
+  it.each([
+    ["https://github.com/acme/shop/issues/5", "https://github.com/acme/shop/issues/5"],
+    ["javascript:alert(1)", undefined],
+    [null, undefined],
+  ])("says which epic the run's issue is part of, linking only to GitHub: %s", async (url, href) => {
+    server.runs = [runRow({ id: "run-3", issue: 13, state: "build", waitingGate: null })];
+    const detail = server.detail;
+    server.detail = (run) => ({ ...detail(run), issue: { number: 13, title: "Part", url: null, parent: { number: 5, url } } });
+    renderAt("/runs/p1/run-3");
+    expect((await screen.findByText("Part of #5")).closest("a")?.getAttribute("href")).toBe(href);
+  });
+
   it("lists what the settler decided about a loop that stopped, as text", async () => {
     server.runs = [runRow({ id: "run-3", issue: 13, state: "build", waitingGate: null })];
     const detail = server.detail;
@@ -1325,6 +1337,61 @@ describe("backlog", () => {
     await user.click(screen.getByRole("button", { name: /Sync now/ }));
     await waitFor(() => expect(screen.queryByText("New endpoint")).toBeNull());
     expect(screen.queryByRole("combobox", { name: "Filter by label" })).toBeNull();
+  });
+
+  describe("with an epic", () => {
+    const titles = () => [...document.querySelectorAll("tbody tr")].map((tr) => tr.querySelector(".truncate")!.textContent);
+    const rowOf = (title: string) => within(screen.getByText(title).closest("tr")!);
+
+    beforeEach(() => {
+      server.backlog.issues = [
+        issue({ number: 9, title: "Regular" }),
+        issue({ number: 8, title: "Second part", parent: 5, labels: named("ui") }),
+        issue({ number: 7, title: "First part", parent: 5 }),
+        issue({ number: 5, title: "Big feature", subIssues: { numbers: [6, 7, 8], closed: 1, total: 3 } }),
+      ];
+    });
+
+    it("lists its sub-issues once, below it, with how many are closed, and queues them all", async () => {
+      renderAt("/backlog");
+      await screen.findByText("Big feature");
+
+      expect(titles()).toEqual(["Regular", "Big feature", "First part", "Second part"]);
+      const epic = rowOf("Big feature");
+      expect(epic.getByText("epic")).toBeTruthy();
+      expect(epic.getByTitle("1 of 3 sub-issues closed").textContent).toBe("1/3");
+      expect(rowOf("First part").getByText("Sub-issue of #5")).toBeTruthy();
+      expect(rowOf("Regular").queryByText("epic")).toBeNull();
+      await userEvent.setup().click(epic.getByRole("button", { name: "Queue all" }));
+      expect(server.posts.map((p) => p.path)).toEqual(["/api/projects/p1/issues/5/queue"]);
+    });
+
+    it("closes and opens, and stays closed after a reload", async () => {
+      const user = userEvent.setup();
+      const arrow = () => screen.findByRole("button", { name: "Sub-issues of #5" });
+      renderAt("/backlog");
+      expect((await arrow()).getAttribute("aria-expanded")).toBe("true");
+      await user.click(await arrow());
+      expect(titles()).toEqual(["Regular", "Big feature"]);
+      cleanup();
+
+      renderAt("/backlog");
+      expect((await arrow()).getAttribute("aria-expanded")).toBe("false");
+      expect(titles()).toEqual(["Regular", "Big feature"]);
+      await user.selectOptions(screen.getByRole("combobox", { name: "Filter by label" }), "ui");
+      expect(titles()).toEqual(["Big feature", "Second part"]);
+      expect(((await arrow()) as HTMLButtonElement).disabled).toBe(true);
+      await user.selectOptions(screen.getByRole("combobox", { name: "Filter by label" }), "");
+      await user.click(await arrow());
+      expect(titles()).toEqual(["Regular", "Big feature", "First part", "Second part"]);
+    });
+
+    it.each(["not json", "{}", '["5"]'])("starts open when the browser remembers nonsense: %s", async (saved) => {
+      localStorage.setItem("factory.backlog.closed.p1", saved);
+      renderAt("/backlog");
+      await screen.findByText("Big feature");
+      expect(titles()).toHaveLength(4);
+    });
   });
 
   it("links an issue only to GitHub", () => {

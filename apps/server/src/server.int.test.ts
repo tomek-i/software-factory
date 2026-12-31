@@ -266,6 +266,24 @@ describe("projects and the backlog", () => {
     ]);
   });
 
+  it("gives an epic its sub-issues in order with how many are closed, and a sub-issue its epic, in the backlog and on its run", async () => {
+    const ctx = memoryProject();
+    const { store, project } = ctx;
+    for (const n of [30, 31, 32]) issue(ctx, n);
+    store.setSubIssues(project.id, 30, [{ number: 32, state: "open" }, { number: 29, state: "closed" }, { number: 31, state: "open" }]);
+    const run = store.createRun({ project_id: project.id, issue_number: 32, title: "Issue 32" });
+    const { app } = server([ctx]);
+    const base = `/api/projects/${projectKey(ctx.root)}`;
+
+    const { issues } = (await call(app, "GET", `${base}/issues`)).json() as { issues: { number: number; parent?: number; subIssues?: unknown }[] };
+    expect(issues.map((i) => [i.number, i.parent, i.subIssues])).toEqual([
+      [32, 30, undefined],
+      [31, 30, undefined],
+      [30, undefined, { numbers: [32, 29, 31], closed: 1, total: 3 }],
+    ]);
+    expect((await call(app, "GET", `${base}/runs/${run.id}`)).json().issue).toMatchObject({ number: 32, parent: { number: 30, url: store.getIssue(project.id, 30)!.url } });
+  });
+
   it("queues an epic's sub-issues in its place, and unqueues them with it", async () => {
     const ctx = memoryProject();
     const { store, project } = ctx;

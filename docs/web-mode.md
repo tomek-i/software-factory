@@ -100,7 +100,7 @@ The runs going on across projects, live.
 
 What `factory show <run>` prints, in the browser.
 
-- The issue, with its GitHub link.
+- The issue, with its GitHub link, and the epic it is part of.
 - The gate the run waits at, and the full reason.
 - The verdicts of its run folder: triage, spec, build, checks, reviews with their blocking findings, approval, learn.
 - Its files, each opened as plain text.
@@ -127,6 +127,12 @@ What `factory show <run>` prints, in the browser.
 
 Each project's open issues.
 
+- An epic is a row that opens and closes, with its sub-issues indented below it in GitHub's order.
+  - Its count, such as "1/3", is how many of its sub-issues are closed; closed ones have no row.
+  - Epics start open, and the browser remembers the ones you close.
+  - "Queue all" queues its open sub-issues (see [Epics](runs.md#epics)).
+  - A sub-issue whose epic is closed or not synced is listed like any other issue.
+- With a label chosen, an epic stays for the sub-issues that carry it, and one that carries it keeps all of its own.
 - Each shows its place in the queue, whether the author is trusted and the state of the latest run.
 - A queued issue that depends on an open one says what it waits on instead of its place.
 - Set an issue's priority here; "p1 (label)" means it comes from the issue's labels (see [Priority and dependencies](runs.md#priority-and-dependencies)).
