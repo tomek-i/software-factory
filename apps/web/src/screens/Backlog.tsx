@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Clock, ExternalLink, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock, ExternalLink, RefreshCw } from "lucide-react";
 import { StateBadge } from "../components/StateBadge";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -8,6 +8,7 @@ import { Card } from "../components/ui/card";
 import { Select } from "../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { api, type BacklogIssue, type ProjectInfo } from "../lib/api";
+import { backlogRows, type BacklogRow } from "../lib/backlog-tree";
 import { useProject } from "../lib/project";
 import { startLimitText } from "../lib/start-limit";
 import { ago, cn, labelStyle } from "../lib/utils";
@@ -19,10 +20,17 @@ function QueueButton({ project, issue }: { project: string; issue: BacklogIssue 
     mutationFn: () => api.queue(project, issue.number, !issue.queued),
     onSettled: () => queryClient.invalidateQueries(),
   });
+  const nothingLeft = !issue.queued && issue.subIssues !== undefined && issue.subIssues.closed === issue.subIssues.total;
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button size="sm" variant={issue.queued ? "outline" : "secondary"} disabled={toggle.isPending} onClick={() => toggle.mutate()}>
-        {issue.queued ? "Unqueue" : "Queue"}
+      <Button
+        size="sm"
+        variant={issue.queued ? "outline" : "secondary"}
+        disabled={toggle.isPending || nothingLeft}
+        title={nothingLeft ? "All its sub-issues are closed" : undefined}
+        onClick={() => toggle.mutate()}
+      >
+        {issue.queued ? "Unqueue" : issue.subIssues ? "Queue all" : "Queue"}
       </Button>
       {toggle.error && (
         <span className="text-xs text-destructive" role="alert">
@@ -72,9 +80,56 @@ export function distinctLabels(issues: BacklogIssue[]): string[] {
   return [...new Set(issues.flatMap((issue) => issue.labels.map((l) => l.name)))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 }
 
-/** The backlog table, showing only the issues carrying `label` when one is set. */
+const closedKey = (project: string) => `factory.backlog.closed.${project}`;
+
+// Remembered per browser as a convenience; storage can be missing, blocked or hold anything.
+function loadClosed(project: string): Set<number> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(closedKey(project)) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved.filter((n) => typeof n === "number") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveClosed(project: string, closed: Set<number>): void {
+  try {
+    localStorage.setItem(closedKey(project), JSON.stringify([...closed]));
+  } catch {
+    // Not remembered; the choice still holds for this page.
+  }
+}
+
+/** The arrow that shows or hides an epic's sub-issues. */
+function EpicToggle({ number, toggle, onToggle }: { number: number; toggle: NonNullable<BacklogRow["toggle"]>; onToggle: () => void }) {
+  const Arrow = toggle.open ? ChevronDown : ChevronRight;
+  return (
+    <button
+      type="button"
+      aria-expanded={toggle.open}
+      aria-label={`Sub-issues of #${number}`}
+      title={toggle.forced ? "Open while the label filter matches a sub-issue" : toggle.open ? "Hide sub-issues" : "Show sub-issues"}
+      disabled={toggle.forced}
+      onClick={onToggle}
+      className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+    >
+      <Arrow aria-hidden className="size-4" />
+    </button>
+  );
+}
+
+/** The backlog table, each epic followed by its sub-issues, showing only what `label` matches when one is set. */
 export function BacklogTable({ project, issues, label }: { project: string; issues: BacklogIssue[]; label: string }) {
-  const shown = label ? issues.filter((issue) => issue.labels.some((l) => l.name === label)) : issues;
+  const [closed, setClosed] = useState(() => loadClosed(project));
+  const toggleEpic = (number: number) => {
+    const next = new Set(closed);
+    if (!next.delete(number)) next.add(number);
+    setClosed(next);
+    saveClosed(project, next);
+  };
+  const shown = backlogRows(issues, label, closed);
+  // Without an epic to open there is no arrow to line the other titles up with.
+  const arrows = shown.some((row) => row.toggle);
   if (shown.length === 0) return <p className="text-sm text-muted-foreground">No open issues with label {label}.</p>;
   return (
     <Card>
@@ -90,16 +145,19 @@ export function BacklogTable({ project, issues, label }: { project: string; issu
           </TableRow>
         </TableHeader>
         <TableBody>
-          {shown.map((issue) => (
+          {shown.map(({ issue, depth, toggle }) => (
             <TableRow key={issue.number}>
               <TableCell className="max-w-lg xl:max-w-xl 2xl:max-w-3xl">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5" style={depth > 0 ? { paddingLeft: `${depth * 2}rem` } : undefined}>
+                  {toggle ? <EpicToggle number={issue.number} toggle={toggle} onToggle={() => toggleEpic(issue.number)} /> : arrows && <span aria-hidden className="size-6 shrink-0" />}
+                  {depth > 0 && <span className="sr-only">Sub-issue of #{issue.parent}</span>}
                   {/* Only a GitHub link: an issue `factory import` added has no url until it is synced. */}
                   <a href={githubUrl(issue.url)} target="_blank" rel="noreferrer" className="font-mono text-muted-foreground hover:underline">
                     #{issue.number}
                   </a>
-                  <span className="truncate">{issue.title}</span>
+                  <span className={cn("truncate", issue.subIssues && "font-semibold")}>{issue.title}</span>
                   <ExternalLink aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  {issue.subIssues && <Badge className="shrink-0 border">epic</Badge>}
                 </div>
               </TableCell>
               <TableCell className="whitespace-nowrap">
@@ -137,6 +195,14 @@ export function BacklogTable({ project, issues, label }: { project: string; issu
                   {issue.position !== null && (
                     <span className="font-mono text-xs text-muted-foreground" title="Place in the queue">
                       Q{issue.position}
+                    </span>
+                  )}
+                  {issue.subIssues && (
+                    <span className="font-mono text-xs text-muted-foreground" title={`${issue.subIssues.closed} of ${issue.subIssues.total} sub-issues closed`}>
+                      <span aria-hidden>
+                        {issue.subIssues.closed}/{issue.subIssues.total}
+                      </span>
+                      <span className="sr-only">{`${issue.subIssues.closed} of ${issue.subIssues.total} sub-issues closed`}</span>
                     </span>
                   )}
                   <QueueButton project={project} issue={issue} />

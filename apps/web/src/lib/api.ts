@@ -28,6 +28,10 @@ export interface BacklogIssue {
   waitingOn?: string;
   /** What a queued epic does instead of running, e.g. "tracking 4 sub-issues". */
   epic?: string;
+  /** The epic it is a sub-issue of, which may not be in the backlog itself. */
+  parent?: number;
+  /** Set on an epic: its sub-issues in GitHub's order, closed ones included, and how many are closed. */
+  subIssues?: { numbers: number[]; closed: number; total: number };
   trusted: boolean;
   run: { id: string; state: RunState; waitingGate: Gate | null } | null;
 }
@@ -163,7 +167,8 @@ export interface AcceptanceCriterion {
 /** One run in full. Its text comes from agents that read untrusted issues: show it as text only. */
 export interface RunDetail {
   run: RunRow;
-  issue: { number: number; title: string; url: string | null } | null;
+  /** `parent` is the epic it is a sub-issue of. */
+  issue: { number: number; title: string; url: string | null; parent?: { number: number; url: string | null } } | null;
   hasRunDir: boolean;
   files: string[];
   /** The files the page can't show, and why: no text (screenshots, videos), or too big. */

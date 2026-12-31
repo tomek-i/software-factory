@@ -152,6 +152,8 @@ function RunPage({ project, id }: { project: string; id: string }) {
   const data = detail.data;
   const run = data?.run;
   const url = githubUrl(data?.issue?.url ?? null);
+  const parent = data?.issue?.parent;
+  const parentUrl = githubUrl(parent?.url ?? null);
   const unshown = data?.unshown ?? {};
 
   return (
@@ -183,6 +185,14 @@ function RunPage({ project, id }: { project: string; id: string }) {
                   Issue on GitHub <ExternalLink className="size-3" aria-hidden />
                 </a>
               )}
+              {parent &&
+                (parentUrl ? (
+                  <a href={parentUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline">
+                    Part of #{parent.number} <ExternalLink className="size-3" aria-hidden />
+                  </a>
+                ) : (
+                  <span>Part of #{parent.number}</span>
+                ))}
             </div>
           </div>
 

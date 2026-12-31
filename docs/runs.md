@@ -148,7 +148,7 @@ Commands such as `factory approve <run>` and `factory show <run>` take `<run>` a
 An epic is an issue with sub-issues on GitHub.
 The factory builds the sub-issues, never the epic itself.
 
-- `factory queue 20`, or **Queue** in the web app, queues the epic's open sub-issues.
+- `factory queue 20`, or **Queue all** in the web app, queues the epic's open sub-issues.
   Epics inside it are followed down the same way.
   If one of the sub-issues can't be read from GitHub, nothing is queued.
 - The epic is tracked, not queued: `factory status`, `factory issues` and the Backlog say "tracking 4 sub-issues", which counts its own open ones.
